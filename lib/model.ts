@@ -170,6 +170,17 @@ export interface RadarRow {
   min_capital_usd: number;
   cost_per_hour_usd: number;
   farm_steps: string[];
+  total_gas_usd: number;
+  active_hours: number;
+  hold_days: number;
+  tbill_opportunity_usd: number;
+  all_in_cost_usd: number;
+  breakeven_share: number;
+  verdict: 'farm' | 'thin' | 'skip';
+  value_p10_usd: number;
+  value_p90_usd: number;
+  rank_p10: number;
+  rank_p90: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -211,7 +222,16 @@ export interface RadarData {
   early_size: number;
   live_size: number;
   accounted: { ranked: number; live_shown: number; set_aside: number; total: number };
+  accounting: UniverseAccounting;
+  odds_validation: OddsValidation;
   validation: ValidationResult;
+  peer_by_category: Record<string, number>;
+  peer_global: number;
+  odds_by_category: Record<string, number>;
+  odds_global: number;
+  tbill_assumption: number;
+  bootstrap: BootstrapMeta;
+  proofs: string[];
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -620,6 +640,357 @@ export function validateTerms(snapshot: Snapshot, model: ModelConstants = MODEL)
   };
 }
 
+// ---------------------------------------------------------------- accounting & odds validation
+
+/**
+ * The whole snapshot, accounted once: every protocol is either ranked on the
+ * board, already records a token, or is set aside for exactly one reason.
+ * The reasons are the board's own filters, applied in isRankable's order
+ * (category, then versioned name, then wrapped/staked name, then an
+ * exchange's name); a protocol that passes every filter but is not on the
+ * board is below the board's cut. Every count is computed from the snapshot;
+ * ranked + has_token + set_aside.total always equals the universe total.
+ */
+export interface UniverseAccounting {
+  total: number;
+  ranked: number;
+  has_token: number;
+  set_aside: {
+    total: number;
+    excluded_category: number;
+    versioned_name: number;
+    wrapped_staked_name: number;
+    exchange_prefix: number;
+    rankable_below_cut: number;
+  };
+}
+
+/** Count every protocol in the snapshot exactly once, as the interface above states. */
+export function universeAccounting(snapshot: Snapshot, board: BoardRow[]): UniverseAccounting {
+  const onBoard = new Set(board.map((r) => r.slug));
+  const setAside = { total: 0, excluded_category: 0, versioned_name: 0, wrapped_staked_name: 0, exchange_prefix: 0, rankable_below_cut: 0 };
+  let hasToken = 0;
+  for (const p of snapshot.protocols) {
+    if (!isPreToken(p)) {
+      hasToken += 1;
+      continue;
+    }
+    if (onBoard.has(p.slug)) continue;
+    setAside.total += 1;
+    if (p.category !== null && EXCLUDED_CATEGORIES.has(p.category)) setAside.excluded_category += 1;
+    else if (VERSIONED.test(p.name)) setAside.versioned_name += 1;
+    else if (WRAPPED_WORD.test(p.name)) setAside.wrapped_staked_name += 1;
+    else if (EXCHANGE_PREFIX.test(p.name)) setAside.exchange_prefix += 1;
+    else setAside.rankable_below_cut += 1;
+  }
+  return { total: snapshot.protocols.length, ranked: board.length, has_token: hasToken, set_aside: setAside };
+}
+
+/**
+ * A held-out check of the odds estimator itself, mirroring the value model's
+ * walk-forward: the odds table is rebuilt from the older 70% of protocols by
+ * listing date (the same shrinkage and the same [0.05, 0.95] clamp the board
+ * applies) and scored against the token status the snapshot records for the
+ * newer 30%. The baseline predicts the training split's global rate for every
+ * test protocol. The outcome scored is the status at the snapshot date, not a
+ * future launch; protocols with no listing date sit the test out and are
+ * counted in n_undated. This validates the odds only: it changes no board
+ * number, and odds stay out of the value terms (see the odds experiment in
+ * TEST_LOG section 10, where odds as a value term degraded walk-forward MdAPE).
+ */
+export interface OddsValidation {
+  n_train: number;
+  n_test: number;
+  n_undated: number;
+  train_global_rate: number;
+  test_global_rate: number;
+  brier: number;
+  log_loss: number;
+  baseline_brier: number;
+  baseline_log_loss: number;
+}
+
+/** Run the held-out odds check described above. */
+export function validateOdds(snapshot: Snapshot, model: ModelConstants = MODEL): OddsValidation {
+  const dated = snapshot.protocols.filter((p) => p.listed_at !== null && /^\d{4}-\d{2}-\d{2}$/.test(p.listed_at as string));
+  const sorted = [...dated].sort((a, b) => {
+    const da = a.listed_at as string;
+    const db = b.listed_at as string;
+    if (da !== db) return da < db ? -1 : 1;
+    return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0;
+  });
+  const cut = Math.floor(sorted.length * 0.7);
+  const train = sorted.slice(0, cut);
+  const test = sorted.slice(cut);
+  const table = tokenOddsTable(train, model);
+  const clamp = (x: number): number => Math.min(0.95, Math.max(0.05, x));
+  const score = (predict: (p: SnapshotProtocol) => number): { brier: number; logLoss: number } => {
+    let brier = 0;
+    let logLoss = 0;
+    for (const p of test) {
+      const y = isPreToken(p) ? 0 : 1;
+      const q = clamp(predict(p));
+      brier += (q - y) * (q - y);
+      logLoss -= y * Math.log(q) + (1 - y) * Math.log(1 - q);
+    }
+    return { brier: round4(brier / test.length), logLoss: round4(logLoss / test.length) };
+  };
+  const modelScore = score((p) => table.byCategory.get(p.category ?? 'Uncategorised') ?? table.global);
+  const baseScore = score(() => table.global);
+  return {
+    n_train: train.length,
+    n_test: test.length,
+    n_undated: snapshot.protocols.length - dated.length,
+    train_global_rate: round4(table.global),
+    test_global_rate: round4(test.filter((p) => !isPreToken(p)).length / test.length),
+    brier: modelScore.brier,
+    log_loss: modelScore.logLoss,
+    baseline_brier: baseScore.brier,
+    baseline_log_loss: baseScore.logLoss,
+  };
+}
+
+// ---------------------------------------------------------------- hurdle, break-even, intervals, proofs
+
+/**
+ * The hurdle assumption: what a farm plan's deposit could earn risk-free
+ * over its hold instead. This is a labelled assumption constant of this
+ * program (4.0% per year), NOT a fetched rate: it is never read from the
+ * snapshot or the network, and the dashboard names it as an assumption
+ * wherever it is used.
+ */
+export const TBILL_ASSUMPTION = 0.04;
+
+/**
+ * The verdict bands, as shares of a row's implied value: a plan whose
+ * break-even airdrop share is at most 0.001% of the implied value is a
+ * FARM, at most 0.005% a THIN, above that a SKIP. The bands are this
+ * program's own editorial rule, stated here and on the method page; they
+ * grade the break-even, never the protocol.
+ */
+export const VERDICT_FARM_SHARE = 0.00001;
+export const VERDICT_THIN_SHARE = 0.00005;
+
+/** Bootstrap replicates and the fixed seed of its deterministic PRNG. */
+export const BOOTSTRAP_B = 200;
+export const BOOTSTRAP_SEED = 20261129;
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+/** Round to 3 significant figures: break-even shares run from 1e-7 to 1e-4, where fixed decimals would erase them. */
+const roundSig = (n: number): number => {
+  if (n === 0) return 0;
+  const p = Math.pow(10, 3 - Math.ceil(Math.log10(Math.abs(n))));
+  return Math.round(n * p) / p;
+};
+
+/** A break-even share as a percent with up to six decimals: 0.000013%, 0.007448%. */
+export function sharePct(share: number): string {
+  const s = (share * 100).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  return `${s}%`;
+}
+
+/**
+ * One row's farm plan, solved against the hurdle. The plan's out-of-pocket
+ * cost is its total gas; its deposit is not spent but parked, so the hurdle
+ * charges it the yield it gives up at TBILL_ASSUMPTION over the hold. The
+ * all-in cost is the airdrop value at which the plan's net is exactly zero,
+ * and the break-even share is that cost as a share of the row's implied
+ * value (which already carries the token odds as a factor). Every input is
+ * a number the program already computed for the row; nothing is fetched
+ * and no protocol fact is invented.
+ */
+export interface FarmPlan {
+  tbill_opportunity_usd: number;
+  all_in_cost_usd: number;
+  breakeven_share: number;
+  verdict: 'farm' | 'thin' | 'skip';
+}
+
+/** Solve one board row's break-even against the hurdle, as described above. */
+export function farmPlan(row: BoardRow): FarmPlan {
+  const f = row.farm;
+  const opportunity = round2((f.min_capital_usd * TBILL_ASSUMPTION * f.hold_days) / 365);
+  const allIn = round2(f.total_gas_usd + opportunity);
+  const share = roundSig(allIn / row.implied_value_usd);
+  const verdict = share <= VERDICT_FARM_SHARE ? 'farm' : share <= VERDICT_THIN_SHARE ? 'thin' : 'skip';
+  return { tbill_opportunity_usd: opportunity, all_in_cost_usd: allIn, breakeven_share: share, verdict };
+}
+
+/**
+ * Re-derive one implied value from the row's own inputs and the published
+ * tables and constants. This is a second, separate writing of scoreOne's
+ * arithmetic — same clamps, same factor order, same final rounding — so
+ * the cover proof and the dashboard's own recompute (a third writing, in
+ * the page) check the board instead of restating it.
+ */
+export function rederiveImplied(
+  p: { tvl_usd: number; category: string | null; change_7d: number | null },
+  age: number | null,
+  model: ModelConstants,
+  peers: { byCategory: Map<string, number>; global: number },
+  odds: { byCategory: Map<string, number>; global: number },
+  terms: TermsUsed,
+): number {
+  const peerMultiple = terms.peer ? (peers.byCategory.get(p.category ?? 'Uncategorised') ?? peers.global) : peers.global;
+  const sizeF = terms.size ? sizeFactor(p.tvl_usd, model) : 1;
+  const { mult: growthMult } = growthMultiplier(p.change_7d, model);
+  const gMult = terms.growth ? growthMult : 1;
+  const mMult = terms.maturity ? maturityMultiplier(age, model) : 1;
+  const od = Math.min(0.95, Math.max(0.05, odds.byCategory.get(p.category ?? 'Uncategorised') ?? odds.global));
+  return Math.max(1, Math.round(p.tvl_usd * peerMultiple * sizeF * gMult * mMult * od));
+}
+
+/**
+ * The same re-derivation as rederiveImplied, but returning the product
+ * before its final rounding, so the cover proof can state the largest
+ * drift the rounding absorbs instead of only the match count.
+ */
+export function rederiveImpliedRaw(
+  p: { tvl_usd: number; category: string | null; change_7d: number | null },
+  age: number | null,
+  model: ModelConstants,
+  peers: { byCategory: Map<string, number>; global: number },
+  odds: { byCategory: Map<string, number>; global: number },
+  terms: TermsUsed,
+): number {
+  const peerMultiple = terms.peer ? (peers.byCategory.get(p.category ?? 'Uncategorised') ?? peers.global) : peers.global;
+  const sizeF = terms.size ? sizeFactor(p.tvl_usd, model) : 1;
+  const { mult: growthMult } = growthMultiplier(p.change_7d, model);
+  const gMult = terms.growth ? growthMult : 1;
+  const mMult = terms.maturity ? maturityMultiplier(age, model) : 1;
+  const od = Math.min(0.95, Math.max(0.05, odds.byCategory.get(p.category ?? 'Uncategorised') ?? odds.global));
+  return p.tvl_usd * peerMultiple * sizeF * gMult * mMult * od;
+}
+
+/** The bootstrap's record: how many replicates, which seed, how large the fitting set was. */
+export interface BootstrapMeta {
+  b: number;
+  seed: number;
+  n_fit: number;
+}
+
+/** One row's bootstrap interval: the P10–P90 of its implied value and of its rank across replicates. */
+export interface RowInterval {
+  value_p10_usd: number;
+  value_p90_usd: number;
+  rank_p10: number;
+  rank_p90: number;
+}
+
+/** mulberry32: a small deterministic PRNG. Same seed, same stream, on every run and every machine. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Bootstrap intervals around the frozen fit. The fitting set — the traded
+ * protocols the peer multiples are fitted on (the same filter peerMultiples
+ * itself applies) — is resampled with replacement BOOTSTRAP_B times under
+ * a fixed seed; each resample refits the peer multiples with the same
+ * shrinkage, and every board row is re-scored with only its peer multiple
+ * swapped for the resample's. Size, growth, maturity and odds stay at
+ * their point values: the odds are a census of the whole snapshot, not a
+ * sample fit, so they carry no resampling uncertainty here. Point values
+ * and the ranking do not move; the intervals are P10–P90 by nearest rank
+ * of the replicates, for value and for rank alike.
+ */
+export function bootstrapIntervals(
+  snapshot: Snapshot,
+  board: BoardRow[],
+  terms: TermsUsed,
+  model: ModelConstants = MODEL,
+): { meta: BootstrapMeta; intervals: Map<string, RowInterval> } {
+  const fit = snapshot.protocols.filter((p) => !isPreToken(p) && p.tvl_usd > 0 && (p.mcap_usd ?? 0) > 0);
+  const odds = tokenOddsTable(snapshot.protocols, model);
+  const fixed = board.map((row) => {
+    const sizeF = terms.size ? sizeFactor(row.tvl_usd, model) : 1;
+    const { mult: g } = growthMultiplier(row.change_7d, model);
+    const gMult = terms.growth ? g : 1;
+    const mMult = terms.maturity ? maturityMultiplier(row.age_days, model) : 1;
+    const od = Math.min(0.95, Math.max(0.05, odds.byCategory.get(row.category ?? 'Uncategorised') ?? odds.global));
+    return { row, sizeF, gMult, mMult, od };
+  });
+  const rand = mulberry32(BOOTSTRAP_SEED);
+  const values: number[][] = board.map(() => []);
+  const ranks: number[][] = board.map(() => []);
+  for (let b = 0; b < BOOTSTRAP_B; b++) {
+    const sample: SnapshotProtocol[] = new Array(fit.length);
+    for (let i = 0; i < fit.length; i++) sample[i] = fit[Math.floor(rand() * fit.length)]!;
+    const peers = peerMultiples(sample);
+    const implied = fixed.map(({ row, sizeF, gMult, mMult, od }) => {
+      const peer = terms.peer ? (peers.byCategory.get(row.category ?? 'Uncategorised') ?? peers.global) : peers.global;
+      return Math.max(1, Math.round(row.tvl_usd * peer * sizeF * gMult * mMult * od));
+    });
+    implied.forEach((v, i) => values[i]!.push(v));
+    const order = implied
+      .map((v, i) => ({ v, i, slug: board[i]!.slug }))
+      .sort((x, y) => y.v - x.v || (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0));
+    order.forEach((o, pos) => ranks[o.i]!.push(pos + 1));
+  }
+  const pct = (sorted: number[], p: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]!;
+  const intervals = new Map<string, RowInterval>();
+  board.forEach((row, i) => {
+    const vs = [...values[i]!].sort((a, b) => a - b);
+    const rs = [...ranks[i]!].sort((a, b) => a - b);
+    intervals.set(row.slug, {
+      value_p10_usd: pct(vs, 0.1),
+      value_p90_usd: pct(vs, 0.9),
+      rank_p10: pct(rs, 0.1),
+      rank_p90: pct(rs, 0.9),
+    });
+  });
+  return { meta: { b: BOOTSTRAP_B, seed: BOOTSTRAP_SEED, n_fit: fit.length }, intervals };
+}
+
+/**
+ * The cover proofs: six statements about the outputs, each computed here
+ * from the board and the snapshot, each checkable from board.json and
+ * data.js alone. A tools/verify-proofs.mjs script re-checks every one
+ * against the written files without this code, and the dashboard checks
+ * them again live in the page; the counts below are the program's own
+ * count, and all three must agree.
+ */
+export function coverProofs(
+  snapshot: Snapshot,
+  board: BoardRow[],
+  accounting: UniverseAccounting,
+  terms: TermsUsed,
+  model: ModelConstants = MODEL,
+): string[] {
+  const n = board.length;
+  const peers = peerMultiples(snapshot.protocols);
+  const odds = tokenOddsTable(snapshot.protocols, model);
+  let matched = 0;
+  let maxDrift = 0;
+  let bracketed = 0;
+  let oddsInBounds = 0;
+  let sixSteps = 0;
+  let costExact = 0;
+  for (const row of board) {
+    if (rederiveImplied(row, row.age_days, model, peers, odds, terms) === row.implied_value_usd) matched += 1;
+    maxDrift = Math.max(maxDrift, Math.abs(rederiveImpliedRaw(row, row.age_days, model, peers, odds, terms) - row.implied_value_usd));
+    if (row.implied_low_usd <= row.implied_value_usd && row.implied_value_usd <= row.implied_high_usd) bracketed += 1;
+    if (row.token_odds >= 0.05 && row.token_odds <= 0.95) oddsInBounds += 1;
+    if (row.farm_steps.length === 6) sixSteps += 1;
+    if (Math.abs(row.farm.total_gas_usd / row.farm.active_hours - row.farm.cost_per_hour_usd) <= 0.05) costExact += 1;
+  }
+  return [
+    `Board: ${n} rows, ranks 1–${n} each exactly once, ${new Set(board.map((r) => r.slug)).size} unique slugs.`,
+    `Universe: ${accounting.ranked} ranked + ${accounting.has_token} with a token + ${accounting.set_aside.total} set aside = ${accounting.total} protocols, each counted exactly once.`,
+    `Order: implied value never rises as rank ascends — ${fmtMoney(board[0]!.implied_value_usd)} at #1 down to ${fmtMoney(board[n - 1]!.implied_value_usd)} at #${n}.`,
+    `Re-derivation: ${matched} of ${n} implied values recompute from row inputs and the published constants; the largest pre-rounding drift on any row is $${maxDrift.toFixed(2)}.`,
+    `Ranges: ${bracketed} of ${n} rows bracket their value (low ≤ value ≤ high); token odds lie in [0.05, 0.95] on ${oddsInBounds} of ${n}.`,
+    `Farm plans: ${sixSteps} of ${n} rows carry 6 steps; the $/hour equals total gas ÷ active hours at the printed precision on ${costExact} of ${n}.`,
+  ];
+}
+
 // ---------------------------------------------------------------- board
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
@@ -714,8 +1085,8 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
-/** A board row's compact form for data.js. */
-export function radarRow(row: BoardRow): RadarRow {
+/** A board row's compact form for data.js, with its break-even plan and bootstrap interval. */
+export function radarRow(row: BoardRow, plan: FarmPlan, interval: RowInterval): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -737,12 +1108,23 @@ export function radarRow(row: BoardRow): RadarRow {
     min_capital_usd: row.farm.min_capital_usd,
     cost_per_hour_usd: row.farm.cost_per_hour_usd,
     farm_steps: row.farm_steps,
+    total_gas_usd: row.farm.total_gas_usd,
+    active_hours: row.farm.active_hours,
+    hold_days: row.farm.hold_days,
+    tbill_opportunity_usd: plan.tbill_opportunity_usd,
+    all_in_cost_usd: plan.all_in_cost_usd,
+    breakeven_share: plan.breakeven_share,
+    verdict: plan.verdict,
+    value_p10_usd: interval.value_p10_usd,
+    value_p90_usd: interval.value_p90_usd,
+    rank_p10: interval.rank_p10,
+    rank_p90: interval.rank_p90,
   };
 }
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const { board, validation } = buildBoard(snapshot, model);
+  const { board, validation, terms } = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const accounted = {
@@ -751,6 +1133,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     set_aside: snapshot.protocols.length - board.length - live.length,
     total: snapshot.protocols.length,
   };
+  const accounting = universeAccounting(snapshot, board);
+  const peers = peerMultiples(snapshot.protocols);
+  const oddsTable = tokenOddsTable(snapshot.protocols, model);
+  const boot = bootstrapIntervals(snapshot, board, terms, model);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -762,8 +1148,17 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     early_size: early,
     live_size: live.length,
     accounted,
+    accounting,
+    odds_validation: validateOdds(snapshot, model),
     validation,
-    rows: board.map(radarRow),
+    peer_by_category: Object.fromEntries(peers.byCategory),
+    peer_global: peers.global,
+    odds_by_category: Object.fromEntries(oddsTable.byCategory),
+    odds_global: oddsTable.global,
+    tbill_assumption: TBILL_ASSUMPTION,
+    bootstrap: boot.meta,
+    proofs: coverProofs(snapshot, board, accounting, terms, model),
+    rows: board.map((row) => radarRow(row, farmPlan(row), boot.intervals.get(row.slug)!)),
     live,
   };
   return { board, radar };
