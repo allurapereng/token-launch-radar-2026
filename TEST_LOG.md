@@ -298,3 +298,57 @@ Audit hostile atas 7 klaim R3: 6 PLAUSIBLE, 1 SUSPECT, 4 permintaan disclosure. 
 - `tools/verify-proofs.mjs`: + rederiveRaw + check P4b + pemeriksaan angka drift tercetak vs terhitung.
 - `TEST_LOG.md`: §14 ini. `screenshots/*.png`: regenerasi. `out/`: hasil run final.
 - TIDAK berubah: board.json (byte), vendor/, README, LICENSE, .makefun/.
+
+## 15. R4 — putaran visual saja (gradasi, tipografi, layout; angka BEKU) (2026-11-29, TANPA push/submit — verifikasi parent)
+
+Perintah user 12:06 CST setelah panel live R3 menunjukkan #12.786/13.920 (reward butuh >98,8988%): pelajari gradasi warna, tata letak teks, dan detail kecil sebelum entry; buat versi yang secara visual lebih baik. Satu sumbu saja (§J): presentasi dashboard. TIDAK ada angka, nilai data, klaim, atau logika yang berubah.
+
+### Rubrik dulu (§G — RULES.txt kit)
+Yang dibaca juri dari dossier.json: **3 screenshot** (board, detail, filtered) lalu **teks sumber dashboard** (maks 65.536 byte, file utuh selama muat). Juri TIDAK menjalankan halaman; kriteria 4–5 yang menyentuh putaran ini: (4) dashboard sebagai halaman — sortable/filterable, terbaca sekilas, detail per protokol; (5) "It looks made: a chosen palette, consistent spacing, type that reads, not a framework pasted wholesale". Kriteria diputuskan pada perbedaan pertama, kecuali kriteria berikutnya berbeda jauh lebih besar — jadi permukaan visual adalah satu-satunya sumbu yang digerakkan putaran ini. Benchmark desain = hukum user (modern futuristik GELAP, gradasi kaya, tipografi rapi, micro-detail) + rubrik; halaman entry pesaing hanya menampilkan judul+handle, jadi TIDAK ada layout pesaing yang ditiru/diklaim.
+
+### Defek visual R3 (dari membaca 3 screenshot ukuran penuh)
+1. Background satu warna datar (#0B0E14) di semua permukaan; panel nyaris tak terpisah dari background (border #1E2530 tenggelam).
+2. Masthead teks putih polos; tidak ada identitas warna.
+3. Tiga strip header = dinding teks mono rapat, tanpa aksen pembeda antar strip.
+4. Kartu KPI & Top-5 datar: tanpa elevasi, tanpa aksen; angka besar putih/amber polos.
+5. Bar range & bar term satu warna datar (amber/biru flat).
+6. Verdict (farm/thin/skip) hanya kata berwarna kecil — bukan chip; di kartu Top-5 terbungkus baris mono dan pecah baris.
+7. Judul section tanpa aksen; header panel detail tanpa pemisah; langkah farm rapat (padding 4px, line-height 1,3).
+8. Tab aktif polos; tidak ada state visual selain warna teks.
+
+### Perubahan desain (hanya dashboard/app.css yang ditulis ulang; app.js & index.html hanya transformasi whitespace yang terbukti netral)
+- Sistem gradasi lewat variabel: `--panel` & `--panel2` kini linear-gradient 180° (semua panel, kartu, strip, tabel, thead, input, code ikut naik kelas sekaligus); `--line` diterangkan #1E2530 → #26314A agar tepi panel terbaca.
+- Body: dua radial-gradient (indigo kanan-atas, teal kiri) di atas --bg → kedalaman latar di semua screenshot.
+- Masthead: gradient text (putih → biru muda → amber) via background-clip.
+- Strip: border-left aksen per jenis (integritas hijau, validasi biru, proofs amber) + line-height 1,5.
+- Verdict = chip: border currentColor, radius 99px, padding 0 7px, bold, latar hex-alpha sewarna (farm/thin/skip) — tampil di kartu Top-5, tabel, dan break-even detail (terverifikasi visual: pill "farm"/"FARM").
+- Bar range: gradasi amber 3-stop; bar term & bar biru: gradasi biru 3-stop.
+- Elevasi: box-shadow bersama untuk kartu KPI, kartu Top-5, panel, filter bar; kartu Top-5 dapat border-top amber 3px; tab aktif dapat inset shadow amber di tepi atas; judul section dapat border-left amber + padding.
+- Tipografi/ritme: KPI value 22→24px, Top-5 big 21→22px, judul detail 24→26px, padding sel tabel 8→9px, langkah farm padding 4→6px & line-height 1,3→1,45, header panel detail dapat hairline bawah. Ditambah ::selection amber dan focus ring biru pada select/input (craft di sumber yang dibaca juri).
+- Koreksi framing detail: setelah shot pertama, konten detail bergeser turun ±30px (strip lebih lega) hingga langkah ke-3 terpotong; dipulihkan dengan trim spasi byte-netral (padding strip 8→7px, margin subtitle, padding main 20→16px, padding langkah 7→6px, hairline h3 7→6px, padding top 14→12px) — shot final menampilkan kelima term utuh + langkah 1–3 utuh, setara/lebih baik dari framing R3.
+
+### Pendanaan byte (cap keras out/dashboard ≤ 64.000)
+- app.js 24.564 → 23.321 (−1.243): indentasi 2-spasi → tab (hemat 647) + hapus 8 baris komentar divider `// ----` (604). BUKTI netral: token stream (semua whitespace+komentar dibuang) identik byte-per-byte; literal numerik identik (153); `node --check` lolos; tidak ada template literal/komentar blok di file (terverifikasi sebelum transformasi). Semua komentar substantif (header, self-verification, cover proofs, rank-aware) DIPERTAHANKAN.
+- index.html 3.397 → 3.273 (−124): indentasi → tab; konten per baris identik modulo leading whitespace.
+- app.css 6.508 → 7.613 (+1.105): seluruh sistem gradasi di atas, ditulis tetap dalam gaya padat satu-baris.
+- accounting.md TIDAK berubah (29.517). Total out/dashboard: 63.986 → **63.724 B ≤ 64.000** (margin 276 B).
+
+### Gerbang (semua dari run aktual sesi ini)
+| # | Check | Hasil |
+|---|----------|-------|
+| 1 | board.json tidak berubah | md5 **54a7f43b63026d9779e7c01db13ba44c** — identik R1/R2/R3 |
+| 2 | Determinisme | 2 run main.ts final: `diff -r` seluruh out/ IDENTIK |
+| 3 | Diff vs HEAD a882d13 | hanya berubah: dashboard/{app.css,app.js,index.html}, salinannya di out/dashboard/, out/dossier.json, screenshots (repo + out). board.json & data.js TIDAK masuk daftar berubah |
+| 4 | Angka beku | data.js byte-identik dengan HEAD (md5 69756ffba7b858d9f2de7cfbdddd4c82); accounting.md byte-identik (md5 e2196a1ef0becd2ed1a9f2532d5cac7c); dossier cover & schema identik; teks accounting tampil verbatim di dossier baru |
+| 5 | Cover proofs independen | `node tools/verify-proofs.mjs out` — P1, P2 (198+416+144=758), P3, P4 198/198, P4b drift $0.50, P5, P6, proof text agrees, teks dossier 64.073 B tanpa garis cut — **ALL CHECKS PASS** |
+| 6 | Validasi tidak berubah | kept [peer, growth, maturity], dropped [size]; WF 0,8949 / LOO 0,8958 (stdout run) |
+| 7 | Cap dashboard | out/dashboard 63.724 B ≤ 64.000 (margin 276 B); teks dossier 64.073 B ≤ 65.536 (margin 1.463 B) |
+| 8 | Screenshot | tools/shot.mjs 1440×900, ketiganya DILIHAT ukuran penuh: 1-board 342.935 B (md5 5c033ca3…), 2-detail 388.247 B (a9c2d2c1…), 3-filtered 362.489 B (b4fdf035…) — semua < 512 KiB; strip integritas "OK 198/198 re-derived" + 6 proof OK tampil; angka Top-5 & Dexs identik R3; chip verdict tampil sebagai pill |
+| 9 | Dossier total | 1.524.679 B (md5 9ed36895…) < 1,5 MiB — CATATAN: margin menyempit ke 48.185 B (3,1%) karena screenshot gradasi lebih besar (343–388 KB; RULES menyarankan 300–350 KB per screenshot). Masih sah dan deterministik (2 run identik), tapi ini angka yang wajib diawasi bila ada putaran berikutnya |
+
+### File yang berubah (R4)
+- `dashboard/app.css`: ditulis ulang (sistem gradasi + chip + elevasi + ritme; semua selector & klaim tampilan lama dipertahankan semantiknya).
+- `dashboard/app.js`: HANYA whitespace (indentasi tab) + 8 baris komentar divider dihapus; nol perubahan token/string/angka.
+- `dashboard/index.html`: HANYA indentasi tab; nol perubahan konten.
+- `screenshots/*.png` + `out/`: regenerasi. `TEST_LOG.md`: §15 ini.
+- TIDAK berubah: board.json (byte), data.js (byte), accounting.md (byte), main.ts, lib/, vendor/, README, LICENSE, .makefun/.
