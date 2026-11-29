@@ -319,7 +319,8 @@ R.evidence.odds_ablation.forEach((s, i) => {
 }
 line(oaOk, 'E2 odds ablation recomputed', `${R.evidence.odds_ablation.length} rows, ten-fold + walk-forward Brier/right match`);
 
-// Range honesty: bootstrap distributions of predicted caps, both splits.
+const B = R.bootstrap.b;
+const SEED = R.bootstrap.seed;
 function mulberry32(seed) {
   let a2 = seed >>> 0;
   return () => {
@@ -330,8 +331,11 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const B = R.bootstrap.b;
-const SEED = R.bootstrap.seed;
+
+// Range honesty: calibrated-band coverage, both splits. The calibration
+// is the empirical quantiles of leave-one-out log-residuals; the
+// walk-forward factors are calibrated on residuals inside the training
+// window only and measured on the test window.
 const pctOf = (sortedArr, q) => sortedArr[Math.min(sortedArr.length - 1, Math.max(0, Math.ceil(q * sortedArr.length) - 1))];
 const factorsOf = (p) => {
   let v = 1;
@@ -346,50 +350,85 @@ const catMedianOf = (pool, p) => {
   if (!kept.includes('peer')) return g;
   return shrunkLogMedian(pool.filter((e) => e.cat === (p.category ?? 'Uncategorised')).map((e) => e.log), g);
 };
-function bootDist(fitSet, targets, exclude) {
-  const rand = mulberry32(SEED);
-  const dist = new Map(targets.map((p) => [p.slug, []]));
-  for (let b = 0; b < B; b++) {
-    const sample = new Array(fitSet.length);
-    for (let i = 0; i < fitSet.length; i++) sample[i] = fitSet[Math.floor(rand() * fitSet.length)];
-    const logs = toLogs(sample);
-    for (const p of targets) {
-      const pool = exclude ? logs.filter((e) => e.slug !== p.slug) : logs;
-      dist.get(p.slug).push(Math.max(1, p.tvl_usd * Math.exp(catMedianOf(pool, p)) * factorsOf(p)));
-    }
+function looPointOf(set) {
+  const m = new Map();
+  for (const p of set) {
+    const pool = toLogs(set.filter((q) => q.slug !== p.slug));
+    m.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catMedianOf(pool, p)) * factorsOf(p)));
   }
-  return dist;
+  return m;
 }
-function summarize(targets, point, dist) {
+const calibFrom = (set, point) => {
+  const res = set.map((p) => Math.log(p.mcap_usd / point.get(p.slug))).sort((x, y) => x - y);
+  return { n: res.length, q10: round4(pctOf(res, 0.1)), q25: round4(pctOf(res, 0.25)), q75: round4(pctOf(res, 0.75)), q90: round4(pctOf(res, 0.9)) };
+};
+function coverage(targets, point, cal) {
   let within3 = 0;
   let in2575 = 0;
   let in1090 = 0;
   for (const p of targets) {
     const actual = p.mcap_usd;
-    if (Math.abs(Math.log(point.get(p.slug) / actual)) <= Math.log(3)) within3 += 1;
-    const ds = [...dist.get(p.slug)].sort((x, y) => x - y);
-    if (actual >= pctOf(ds, 0.25) && actual <= pctOf(ds, 0.75)) in2575 += 1;
-    if (actual >= pctOf(ds, 0.1) && actual <= pctOf(ds, 0.9)) in1090 += 1;
+    const pred = point.get(p.slug);
+    if (Math.abs(Math.log(pred / actual)) <= Math.log(3)) within3 += 1;
+    if (actual >= pred * Math.exp(cal.q25) && actual <= pred * Math.exp(cal.q75)) in2575 += 1;
+    if (actual >= pred * Math.exp(cal.q10) && actual <= pred * Math.exp(cal.q90)) in1090 += 1;
   }
   const nn = targets.length;
   return { n: nn, within3: round4(within3 / nn), in2575: round4(in2575 / nn), in1090: round4(in1090 / nn) };
 }
-const looPoint = new Map();
-for (const p of vset) {
-  const pool = toLogs(vset.filter((q) => q.slug !== p.slug));
-  looPoint.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catMedianOf(pool, p)) * factorsOf(p)));
-}
-const looH = summarize(vset, looPoint, bootDist(vset, vset, true));
+const looPoint = looPointOf(vset);
+const calRe = calibFrom(vset, looPoint);
+const looH = coverage(vset, looPoint, calRe);
+const trainLoo = looPointOf(vTrain);
+const wfCal = calibFrom(vTrain, trainLoo);
 const wfPoint = new Map();
 const trainLogs = toLogs(vTrain);
 for (const p of vTest) wfPoint.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catMedianOf(trainLogs, p)) * factorsOf(p)));
-const wfH = summarize(vTest, wfPoint, bootDist(vTrain, vTest, false));
+const wfH = coverage(vTest, wfPoint, wfCal);
 const rh = R.evidence.range_honesty;
 line(
   JSON.stringify(looH) === JSON.stringify(rh.loo) && JSON.stringify(wfH) === JSON.stringify(rh.wf),
   'E3 range honesty recomputed',
-  `LOO within3 ${looH.within3}, in-P10P90 ${looH.in1090}; WF within3 ${wfH.within3}, in-P10P90 ${wfH.in1090}`,
+  `LOO within3 ${looH.within3}, in-P25P75 ${looH.in2575}, in-P10P90 ${looH.in1090}; WF within3 ${wfH.within3}, in-P25P75 ${wfH.in2575}, in-P10P90 ${wfH.in1090}`,
 );
+line(
+  JSON.stringify(calRe) === JSON.stringify(R.calibration),
+  'E3b calibration quantiles recomputed',
+  `n=${calRe.n}, q10 ${calRe.q10}, q25 ${calRe.q25}, q75 ${calRe.q75}, q90 ${calRe.q90} vs shipped ${JSON.stringify(R.calibration)}`,
+);
+
+// E6: every printed band and rank range is the shipped calibration applied
+// to the frozen point values — board.json low/high are the P10/P90 ends,
+// data.js carries all four bands, and each rank range is the one-at-a-time
+// count of point values above the row's band edges.
+{
+  const cal = R.calibration;
+  const f = { q10: Math.exp(cal.q10), q25: Math.exp(cal.q25), q75: Math.exp(cal.q75), q90: Math.exp(cal.q90) };
+  const points = board.map((r) => r.implied_value_usd);
+  let bandOk = 0;
+  let rankOk = 0;
+  board.forEach((r, i) => {
+    const d = dataBySlug.get(r.slug);
+    const p10 = Math.max(1, Math.round(r.implied_value_usd * f.q10));
+    const p90 = Math.round(r.implied_value_usd * f.q90);
+    if (
+      r.implied_low_usd === p10 && r.implied_high_usd === p90 && d &&
+      d.value_p10_usd === p10 && d.value_p90_usd === p90 &&
+      d.value_p25_usd === Math.max(1, Math.round(r.implied_value_usd * f.q25)) &&
+      d.value_p75_usd === Math.round(r.implied_value_usd * f.q75)
+    ) bandOk += 1;
+    let best = 1;
+    let worst = 1;
+    points.forEach((v, k) => {
+      if (k === i) return;
+      if (v > p90) best += 1;
+      if (v > p10) worst += 1;
+    });
+    if (d && d.rank_p10 === best && d.rank_p90 === worst) rankOk += 1;
+  });
+  line(bandOk === n, 'E6 calibrated bands on every row', `${bandOk}/${n} rows carry point x exp(quantile) bands in board.json and data.js`);
+  line(rankOk === n, 'E6b rank ranges derived from bands', `${rankOk}/${n} rank ranges equal the one-at-a-time counts from the bands`);
+}
 
 // Coefficients: production estimates and bootstrap standard errors.
 function peerMultiplesOf(protocols) {
