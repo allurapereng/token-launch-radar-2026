@@ -175,3 +175,126 @@ Audit Champion (builder 0d2904a6) menemukan 2 celah terbukti; F3/F4 opsional di-
 - `screenshots/1-board.png` (209.329 B), `2-detail.png` (205.128 B), `3-filtered.png` (186.899 B) — baru.
 - `out/` (board.json, data.js, dossier.json, dashboard, screenshots) — hasil run final.
 - `main.ts`, logika model, validasi, farm_steps, dan semua angka TIDAK berubah.
+
+## 12. R3 — audit fix + completeness (2026-11-29, TANPA push/submit — verifikasi parent)
+Perintah user: perbaiki label odds yang tidak jujur + lengkapi accounting 758 + validasi odds held-out + integrity strip + tabel reliabilitas. Model nilai DIBEKUKAN (tidak ada perubahan term/koefisien/ranking di lib/model.ts; odds tetap bukan value term per §10).
+
+### Perubahan
+1. **Label fix (dashboard/app.js, baris 146)**: 'Low category launch rate: fewer than 30% of its peers record a token.' → 'Low category token prevalence: fewer than 30% of its peers record a token.' — persis satu string; odds adalah prevalensi kategori, bukan laju launch.
+2. **Accounting 758 (lib/model.ts `universeAccounting` + main.ts)**: main.ts men-generate `out/dashboard/accounting.md` dari data program (masuk dossier sebagai section baru). Partisi disjoint, dihitung dari snapshot: ranked 198 + has_token 416 + set_aside 144 (excluded_category 128, versioned_name 11, wrapped_staked_name 5, exchange_prefix 0, rankable_below_cut 0) = 758. Alasan mengikuti urutan filter isRankable. Field `accounted` lama TIDAK diubah; breakdown baru di field terpisah `accounting`. board.json TIDAK ditambah field.
+3. **Validasi odds held-out (lib/model.ts `validateOdds`)**: tabel odds dibangun ulang dari 70% protokol tertua menurut listed_at (train n=451), diskoring ke status token yang tercatat di snapshot untuk 30% terbaru (test n=194; 113 protokol tanpa listed_at tidak ikut, dihitung sebagai n_undated). Shrinkage prior 10 + clamp [0.05, 0.95] sama seperti board. Hasil: **Brier 0.2635, log loss 0.7243** vs baseline base-rate train (0.5787): **Brier 0.2814, log loss 0.7564** — odds kategori mengalahkan baseline di kedua skor, out-of-sample. Kejujuran: outcome = status pada tanggal snapshot, bukan launch masa depan; angka absolut pesimistis karena protokol baru belum sempat launch — perbandingan vs baseline satu split itulah sinyalnya. Prototipe Python independen mereproduksi angka yang IDENTIK (0.2635/0.7243/0.2814/0.7564) sebelum kode TS ditulis.
+4. **Integrity strip (dashboard/app.js)**: ditambah rincian accounting terkomputasi (198 ranked, 416 with a token, 144 set aside), Brier odds held-out vs base rate, dan provenance sumber (R.source verbatim dari snapshot); span "deterministic" diperjelas "two runs, byte-identical outputs". Tidak ada klaim baru yang tidak terkomputasi/terverifikasi.
+5. **Screenshot**: ketiganya di-regenerasi (tools/shot.mjs, file://, 1440x900) karena strip header tampil di semua view. 2-detail.png diverifikasi visual: kalimat risiko BARU tampil verbatim ("Low category token prevalence: fewer than 30% of its peers record a token."), strip integritas baru tampil penuh, semua angka detail #1 identik dengan R2 ($164.3M, range $61.6M–$267.0M, odds 21%, x0.33/x1.00/x0.99/x0.85, $150, $19.1/h, kalimat top-10).
+
+### Tabel reliabilitas (semua dari run aktual sesi ini)
+| # | Check | Method | Result |
+|---|-------|--------|--------|
+| 1 | Label lama hilang, label baru ada | grep dashboard/app.js + out/dashboard/app.js | lama 0 kemunculan, baru 1 di kedua file |
+| 2 | board.json tidak berubah | md5 + byte-compare vs git HEAD (R2) | md5 54a7f43b63026d9779e7c01db13ba44c; bytes identical: True |
+| 3 | Determinisme build baru | 2 run main.ts (out vs scratch), diff -r seluruh direktori | byte-identical (board, data.js, dossier, accounting.md, dashboard, screenshots) |
+| 4 | Accounting rekonsiliasi | output program di data.js (field accounting) | 198 + 416 + 144 = 758; rincian 128+11+5+0+0 = 144 |
+| 5 | Validasi odds held-out | validateOdds di main.ts + prototipe Python independen | Brier 0.2635 / LL 0.7243 vs baseline 0.2814 / 0.7564; kedua implementasi sepakat persis |
+| 6 | Validasi nilai tidak berubah | stdout run + data.js | kept [peer, growth, maturity], dropped [size]; WF MdAPE 0.8949 (n=29), LOO 0.8958 (n=95) — identik R2 |
+| 7 | data.js tidak ada angka berubah | deep-compare semua field R2 vs baru (Python) | semua field lama deep-equal; hanya 2 key baru: accounting, odds_validation |
+| 8 | Dossier: diff numerik | parse kedua dossier JSON, bandingkan numeric leaves by path + line-diff teks per section | numeric leaves di luar images: {/cover: 0} = {/cover: 0}; token numerik di baris berubah DI LUAR section yang diizinkan: [] (nol); perubahan teks hanya di Dashboard block (2−/3+), app.js (4−/8+: header ukuran, blok integritas, baris label), accounting.md (0−/41+, section baru) |
+| 9 | Screenshot | PIL: dimensi + ukuran; baca visual 2-detail | 1440x900 semua; 1-board 208.489 B, 2-detail 215.365 B, 3-filtered 196.228 B (semua < cap 512 KiB, sekelas R2); label baru terbaca di 2-detail |
+| 10 | Cap dossier & dashboard | ukuran file terukur | dossier.json 858.801 B < 1,5 MiB; teks dossier 30.728 B < cap 65.536; dashboard 4 file, 30.382 B total |
+
+### Hash final R3 (lokal, belum di-commit/push)
+- board.json md5 54a7f43b63026d9779e7c01db13ba44c (TIDAK berubah dari R2)
+- data.js md5 fda01fe90a87e2a572da9de1d1656a8a
+- dossier.json md5 fe722bbe229659cdbe575b93cb75f274, 858.801 byte
+- screenshots md5: 1-board c7fa9a4aaea4749119f1bf01451a9266; 2-detail ae1c47bdce6af4e3ea827f9c811c725d; 3-filtered 903f6867f047ab2301873ab1e62a3eac
+
+### File yang berubah (R3)
+- `dashboard/app.js`: baris label 146 + blok integrity strip.
+- `lib/model.ts`: + `UniverseAccounting`/`universeAccounting()`, + `OddsValidation`/`validateOdds()`, RadarData +2 field, buildRadar mengisi keduanya. Logika nilai, validateTerms, buildBoard, whyLine TIDAK disentuh.
+- `main.ts`: + blok penulisan accounting.md ter-generate sebelum buildDossier.
+- `screenshots/1-board.png`, `2-detail.png`, `3-filtered.png`: regenerasi.
+- `out/`: hasil run final (board.json byte-identik R2; data.js +2 field; dossier baru; dashboard +accounting.md; screenshots baru).
+- `TEST_LOG.md`: section ini.
+- TIDAK berubah: board.json (byte), vendor/, README, LICENSE, .makefun/.
+
+### Judul draf R3 (usulan, belum dipakai)
+"Launch Radar: 198 ranked by implied value, held-out tested twice, odds from peers' record and Brier-checked, all 758 accounted, farm verdicts costed in $/hour" — 158 karakter. Semua klaim terverifikasi di build ini: held-out dua kali = walk-forward + leave-one-out (validasi nilai); Brier-checked = validasi odds held-out §12.3; 758 accounted = §12.2; $/hour = cost_per_hour_usd per baris board.
+
+## 13. R3 round-2 — self-verification, farm-plan depth, bootstrap intervals (2026-11-29, TANPA push/submit — verifikasi parent)
+Lanjutan round-1 (§12) dari audit pesaing (research/competitor-audit-20261129.md): tiga celah tersisa yang bisa ditutup tanpa menyentuh model nilai beku. board.json TIDAK berubah (md5 tetap 54a7f43b…); semua tambahan hidup di data.js (field baru), dashboard, dan accounting.md ter-generate.
+
+### Perubahan
+1. **Self-verification surface (pola y-cat33/tuannhm04)**:
+   - data.js sekarang membawa tabel peer & odds presisi penuh (`peer_by_category`, `peer_global`, `odds_by_category`, `odds_global`) + konstanta model yang sudah ada. Dashboard (app.js `rederive()`, penulisan ketiga dari aritmetika scorer) menghitung ulang implied value tiap baris dari input baris itu sendiri + tabel + konstanta, urutan faktor & rounding sama persis: **198/198 cocok ke dolar terdekat**, ditampilkan live di integrity strip ("OK 198/198 rows re-derived on this page, to the nearest dollar" — terverifikasi di headless Chrome via CDP, bukan hanya Node).
+   - **6 cover proofs** dihitung main.ts (`coverProofs()` di lib/model.ts) dari board+snapshot, dicetak di paling atas accounting.md (teks pertama dossier) + strip proofs dashboard, dan dicek ulang live oleh halaman (FAIL akan tampil, tidak disembunyikan): (1) 198 baris, rank 1–198 masing-masing tepat sekali, 198 slug unik; (2) 198+416+144=758 rekonsiliasi; (3) implied tidak pernah naik seiring rank turun ($164.3M #1 → $230k #198); (4) re-derivasi 198/198; (5) range mengapit nilai & odds ∈ [0.05, 0.95] pada 198/198; (6) 6 langkah per baris & $/jam = total gas ÷ jam aktif pada presisi cetak, 198/198.
+   - Verifikasi independen: `tools/verify-proofs.mjs` (baru) membaca board.json+data.js+dossier.json dari disk TANPA kode model — **ALL CHECKS PASS** (output dikutip di tabel bawah).
+2. **Farm-plan depth (derivasi murni dari angka program)**:
+   - Detail view: blok break-even di kepala panel farm plan (di atas 6 langkah bernomor yang sudah ada) + baris ringkasan diperluas (total gas, hold days). Dossier: section "Farm plans" di accounting.md berisi metode + tabel break-even per baris untuk seluruh 198 baris.
+   - **Break-even share** (`farmPlan()`): biaya all-in = total gas + yield yang dilepas deposit pada asumsi T-bill (`TBILL_ASSUMPTION = 0.04`, konstanta berlabel asumsi di kode — bukan rate hasil fetch) selama hold; share = all-in ÷ implied value (implied sudah memuat odds sebagai faktor), dibulatkan 3 angka signifikan (roundSig — round6 sempat menghapus share #1 jadi 0, diperbaiki sebelum final). Rentang share terukur: min 0.000013%, median 0.0008%, max 0.0105%.
+   - **Verdict farm/thin/skip relatif ke hurdle**: FARM ≤ 0.001% (`VERDICT_FARM_SHARE`), THIN ≤ 0.005% (`VERDICT_THIN_SHARE`), SKIP di atasnya — konstanta editorial program, dinyatakan di Method page & accounting.md. Distribusi terukur: **108 FARM / 76 THIN / 14 SKIP**. Verdict tampil di sel farm tabel board, kartu Top-5, dan blok break-even.
+   - Break-even *deposit* sengaja TIDAK ditampilkan: dalam model biaya ini reward tidak diskalakan oleh deposit, jadi tidak ada deposit yang menyelesaikan net = 0 — share adalah besaran yang bisa diselesaikan secara jujur. Alasan ini ditulis di accounting.md + Method page.
+3. **Bootstrap intervals (di sekitar fit beku)**: `bootstrapIntervals()` — fitting set peer multiples (128 protokol traded bertoken dengan TVL>0 & mcap>0, filter yang sama persis dengan peerMultiples) di-resample dengan replacement **B=200**, PRNG mulberry32 seed tetap **20261129** (tanpa Math.random/Date); tiap replicate refit peer multiples dengan shrinkage sama, tiap baris di-skor ulang hanya dengan peer multiple tertukar (size/growth/maturity/odds tetap di nilai titik — odds adalah sensus snapshot, bukan fit sampel). Interval P10–P90 nearest-rank untuk nilai & rank, masuk data.js per baris + baris bootstrap di detail view + section metode di accounting.md. Terukur: #1 P10–P90 $95.906.000–$275.431.060, rank #1–#2; lebar interval median 109,8% dari nilai titik; 3 dari 198 baris dengan rentang rank ≤3. Point estimate & ranking TIDAK berubah.
+4. **Screenshot**: ketiganya di-regenerasi (tools/shot.mjs, file://, 1440x900) karena strip proofs mengubah semua view. 2-detail diverifikasi visual: blok break-even terbaca penuh di kepala panel ("…worth $21.49 — gas $21 plus $0.49 of yield the $150 deposit gives up over 30 days at the 4.0%/yr T-bill assumption (a stated assumption, not a fetched rate). That is 0.000013% of the implied value → FARM"), langkah bernomor tampil, strip proofs 6× OK, baris bootstrap tampil.
+
+### Tabel reliabilitas round-2 (semua dari run aktual sesi ini)
+| # | Check | Method | Result |
+|---|-------|--------|--------|
+| 1 | board.json tidak berubah | md5 setelah 2 run final | 54a7f43b63026d9779e7c01db13ba44c — identik R2 & round-1 |
+| 2 | Determinisme (termasuk bootstrap) | 2 run main.ts, diff -r seluruh out | byte-identical (board, data.js, dossier, accounting.md, dashboard, screenshots); runtime ~0,5 dtk/run |
+| 3 | Diff numerik data.js vs round-1 | deep-compare semua field lama (Python) | **0 perbedaan**; key baru hanya: top-level {bootstrap, odds_by_category, odds_global, peer_by_category, peer_global, proofs, tbill_assumption}, per baris {active_hours, all_in_cost_usd, breakeven_share, hold_days, rank_p10, rank_p90, tbill_opportunity_usd, total_gas_usd, value_p10_usd, value_p90_usd, verdict} |
+| 4 | Cover proofs independen | node tools/verify-proofs.mjs out | PASS P1 board shape; PASS P2 accounting 198+416+144=758; PASS P3 order; PASS P4 re-derivation 198/198; PASS P5 bracketed 198/198, odds 198/198; PASS P6 6 steps 198/198, $/hour identity 198/198; PASS proof text agrees; PASS dossier text — ALL CHECKS PASS |
+| 5 | Live checks di browser | headless Chrome (CDP Runtime.evaluate) pada #detail/steakhouse-financial | integrity memuat "OK 198/198 rows re-derived on this page"; strip proofs 6× OK, FAIL tidak ada; detail memuat Break-even + Bootstrap P10 + 6 langkah |
+| 6 | Validasi nilai tidak berubah | stdout run | kept [peer, growth, maturity], dropped [size]; WF MdAPE 0.8949, LOO 0.8958 — identik |
+| 7 | Dossier: diff teks vs round-1 | line-diff teks dossier per section | perubahan hanya di: block Dashboard (ukuran file), accounting.md (proofs + farm plans + bootstrap + kalimat determinisme), app.css, app.js, index.html (div strip proofs); images berubah hanya karena screenshot regenerasi |
+| 8 | Cap dossier & dashboard | ukuran file terukur | dossier.json 940.283 B < 1,5 MiB; teks dossier 63.675 B < cap 65.536 (tanpa garis cut); dashboard 4 file (termasuk accounting.md ter-generate) 63.326 B total < 64 KB — margin tipis ~2,2 KB, dicatat |
+| 9 | Screenshot | PIL: dimensi + ukuran; baca visual ketiganya | 1440x900 semua; 1-board 219.177 B, 2-detail 234.338 B, 3-filtered 202.730 B (semua < 512 KiB); 3-filtered = Dexs "21 of 198 rows" dengan verdict di kartu |
+
+### Hash final R3 round-2 (lokal, belum di-commit/push)
+- board.json md5 54a7f43b63026d9779e7c01db13ba44c (TIDAK berubah)
+- data.js md5 3d60c817f1e86e2904536cff97f18f8b
+- dossier.json md5 8ac74ab88fd31379ccbfbe28b8665fcc, 940.283 byte
+- screenshots md5: 1-board fbf01d67d95fd41f2a2342548c625196; 2-detail 62e29e260d47f92abf9126296ef1b434; 3-filtered 2b95b258e893465e16aae90ccca3a7dd
+
+### File yang berubah (round-2)
+- `lib/model.ts`: + konstanta TBILL_ASSUMPTION/VERDICT_FARM_SHARE/VERDICT_THIN_SHARE/BOOTSTRAP_B/BOOTSTRAP_SEED, + `sharePct`, `farmPlan`, `rederiveImplied`, `bootstrapIntervals` (+ mulberry32), `coverProofs`; RadarRow +11 field, RadarData +7 field; buildRadar mengisi semuanya; radarRow menerima plan+interval. Logika nilai (scoreOne, validateTerms, buildBoard, whyLine, farmSteps) TIDAK disentuh.
+- `main.ts`: accounting.md + section cover proofs (paling atas), farm plans (metode + 198 baris), bootstrap (metode + agregat terkomputasi), kalimat determinisme menyebut PRNG seeded.
+- `dashboard/app.js`: + rederive() + liveChecks() + sharePct(); strip proofs dirender dari R.proofs dengan penanda live; span re-derivasi di integrity strip; blok break-even di detail; baris bootstrap di detail; verdict di sel farm board + kartu Top-5; Method page + 3 section (self-verification, break-even/hurdle, bootstrap). Catatan: band verdict di teks Method ditulis sebagai literal sharePct(0.00001)/(0.00005) — nilai yang sama dengan konstanta model.
+- `dashboard/index.html`: + div strip proofs. `dashboard/app.css`: + aturan strip-proofs, warna verdict, breakeven.
+- `tools/verify-proofs.mjs`: baru (bukan bagian dashboard/dossier).
+- `screenshots/*.png`: regenerasi. `out/`: hasil run final.
+- TIDAK berubah: board.json (byte), vendor/, README, LICENSE, .makefun/.
+
+### Judul final R3 (usulan, belum dipakai)
+"Launch Radar: held-out tested twice, odds Brier-checked, all 758 accounted, page re-derives all 198 rows, bootstrap rank ranges, farm verdicts costed in $/hour" — **159 karakter**. Semua klaim terverifikasi di build ini: held-out dua kali = walk-forward + leave-one-out; Brier-checked = §12.3; 758 accounted = §12.2; page re-derives = §13.1 (198/198 di Chrome); bootstrap rank ranges = §13.3; farm verdicts costed in $/hour = verdict farm/thin/skip + cost_per_hour_usd per baris.
+
+## 14. R3 round-3 — disclosure fixes dari audit eksternal hostile (GLM) (2026-11-29, TANPA push/submit — verifikasi parent)
+Audit hostile atas 7 klaim R3: 6 PLAUSIBLE, 1 SUSPECT, 4 permintaan disclosure. Keempatnya diterapkan sebagai perubahan teks/pelaporan SAJA — model nilai tetap beku (tidak ada term/koefisien/ranking/nilai titik yang berubah), dan setiap angka baru dihitung program dari datanya sendiri (bukan estimasi auditor — auditor menebak base rate test ≈20% dari back-solving; angka terhitung sebenarnya 34,0%).
+
+### Empat disclosure yang ditambahkan
+1. **Selection optimism (yang SUSPECT)** — di section "Value validation" accounting.md, bullet baru: "Selection caveat: the same tests chose the kept terms, so both errors are selection-conditioned, not pure out-of-sample estimates." Versi ringkas di Method page dashboard (app.js): "The same tests chose the kept terms: selection-conditioned, not pure out-of-sample." Angka error TIDAK diubah: WF MdAPE 0,8949 / LOO 0,8958 tetap.
+2. **Base-rate shift odds** — `validateOdds()` sekarang juga menghitung `test_global_rate` (field baru di data.js `odds_validation`). Bullet baru di section "Odds validation" accounting.md: "Base rates: the training split records a token at 57.9%, the test split at only 34.0% — the split drifts, so part of the margin over the baseline is drift, not discrimination." Angka terhitung: train 0,5787 (sudah ada), **test 0,3402 (baru)**. Brier/log loss TIDAK berubah (0,2635 vs 0,2814; 0,7243 vs 0,7564).
+3. **Provenance fit set + scope interval** — paragraf bootstrap di accounting.md sekarang menyatakan fit set persis seperti filter di kode: "each already records a token, with positive TVL and market cap (the peerMultiples filter)" (n=128 = protokol traded bertoken dengan TVL>0 & mcap>0, filter yang sama dengan `peerMultiples` dan `bootstrapIntervals`), ditutup kalimat: "Only the peer multiple varies, so the intervals understate total uncertainty." Kalimat understate yang sama ditambahkan di Method page dashboard.
+4. **Max re-derivation delta** — fungsi pelaporan baru `rederiveImpliedRaw()` (produk sebelum rounding; urutan faktor identik dengan scoreOne/rederiveImplied) dipakai `coverProofs()` untuk menghitung drift maksimum nyata. Proof P4 sekarang berbunyi: "Re-derivation: 198 of 198 implied values recompute from row inputs and the published constants; the largest pre-rounding drift on any row is **$0.50**." `tools/verify-proofs.mjs` diperluas: menghitung delta yang sama secara independen dari file tertulis (check baru P4b) DAN memeriksa angka drift yang dicetak program sama dengan hasil hitung ulang sampai ke sen (di baris "proof text agrees").
+
+### Tabel reliabilitas round-3 (semua dari run aktual sesi ini)
+| # | Check | Method | Result |
+|---|-------|--------|--------|
+| 1 | board.json tidak berubah | md5 setelah 2 run final di out/ | 54a7f43b63026d9779e7c01db13ba44c — identik R2, round-1 & round-2 |
+| 2 | Determinisme | 2 run main.ts, hash seluruh file out/ dibandingkan | byte-identical (board, data.js, dossier, accounting.md, dashboard, screenshots) |
+| 3 | Diff numerik vs round-2 | deep-compare data.js (semua leaf) + dossier (cover/schema/images) + token numerik per baris teks yang berubah | data.js: **0 leaf numerik berubah, 0 hilang**; tambahan hanya 1 leaf baru `/odds_validation/test_global_rate = 0.3402` + 1 leaf string `/proofs[3]` (wording P4 + $0.50). Dossier: cover & schema identik; perubahan teks hanya di block Dashboard (ukuran file, mekanis), accounting.md (proof P4, 2 bullet baru, paragraf bootstrap), app.js (2 kalimat Method); token numerik di semua baris lama yang berubah: identik (selain header ukuran file) |
+| 4 | Cover proofs independen (diperluas) | node tools/verify-proofs.mjs out | PASS P1; PASS P2 198+416+144=758; PASS P3; PASS P4 198/198; **PASS P4b max re-derivation delta — largest pre-rounding drift $0.50 across 198 rows**; PASS P5; PASS P6; PASS proof text agrees (drift tercetak $0.50 = terhitung ulang $0.50); PASS dossier text 64.335 B tanpa garis cut — **ALL CHECKS PASS** |
+| 5 | Validasi nilai tidak berubah | stdout run + data.js | kept [peer, growth, maturity], dropped [size]; WF MdAPE 0,8949, LOO 0,8958 — identik |
+| 6 | Cap dossier & dashboard | ukuran file terukur | dossier.json 945.185 B < 1,5 MiB; teks dossier 64.335 B < cap 65.536 (margin 1.201 B); dashboard 4 file 63.986 B total — di bawah 64.000 (margin tipis 14 B, dicatat) dan di bawah batas fit-teks 65.536 (margin 1.550 B). Wording disclosure baru dipangkas (hanya teks baru) agar muat: bullet odds diperpendek, caveat Method diringkas, frasa proof P4 dirapikan |
+| 7 | Screenshot | tools/shot.mjs file:// 1440x900; dibaca visual | Ketiganya di-regenerasi KARENA teks proof P4 tampil di strip proofs semua view: 1-board 220.200 B (md5 8aaf3fe7…), 2-detail 235.407 B (4dc85095…) — teks P4 baru terbaca verbatim + 6 proof OK + angka detail #1 identik round-2 ($164.3M, break-even $21.49 → FARM, bootstrap $95.9M–$275.4M #1–#2), 3-filtered 203.819 B (4e0300da…) — Dexs "21 of 198 rows". Semua < 512 KiB |
+
+### Hash final R3 round-3 (lokal, belum di-commit/push)
+- board.json md5 54a7f43b63026d9779e7c01db13ba44c (TIDAK berubah)
+- data.js md5 69756ffba7b858d9f2de7cfbdddd4c82, 339.265 byte
+- dossier.json md5 c2df048c8921458064219ee8fab135d6, 945.185 byte; teks 64.335 byte
+- screenshots md5: 1-board 8aaf3fe7f55ce29e1f07617bf7e32b5d; 2-detail 4dc85095b7f04de5e317c5ae15304d13; 3-filtered 4e0300da319dbd200c04526bf04010ad
+
+### File yang berubah (round-3)
+- `lib/model.ts`: + field `test_global_rate` di OddsValidation (dihitung di validateOdds dari split test); + `rederiveImpliedRaw()` (pelaporan murni); coverProofs menghitung maxDrift & mencetaknya di proof P4. Logika nilai (scoreOne, validateTerms, buildBoard, whyLine, rederiveImplied) TIDAK disentuh.
+- `main.ts`: accounting.md + bullet base rates (odds), + bullet selection caveat (value validation), paragraf bootstrap + provenance fit set & kalimat understate.
+- `dashboard/app.js`: Method page + kalimat selection-conditioned (validasi) & kalimat understate (bootstrap). Tidak ada perubahan logika/angka.
+- `tools/verify-proofs.mjs`: + rederiveRaw + check P4b + pemeriksaan angka drift tercetak vs terhitung.
+- `TEST_LOG.md`: §14 ini. `screenshots/*.png`: regenerasi. `out/`: hasil run final.
+- TIDAK berubah: board.json (byte), vendor/, README, LICENSE, .makefun/.
