@@ -21,6 +21,10 @@ h1{margin:0;font-size:26px;letter-spacing:2px;font-family:var(--mono)}
 .strip{display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--mono);font-size:12.5px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);margin-bottom:8px}
 .strip b{color:var(--green)}
 .strip-validation b{color:var(--blue)}
+.strip-proofs{font-size:12px}
+.strip b.fail{color:var(--red)}
+.v-farm{color:var(--green)} .v-thin{color:var(--amber)} .v-skip{color:var(--red)}
+.breakeven{font-size:13px;line-height:1.5}
 .strip .warn{color:var(--amber)}
 .tabs{display:flex;gap:4px;margin:10px 0 0}
 .tabs a{padding:8px 16px;color:var(--muted);border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;font-weight:600}
