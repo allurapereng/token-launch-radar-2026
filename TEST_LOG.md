@@ -450,3 +450,52 @@ Pengungkapan tercetak di halaman (Method + accounting.md): baris LOO mengkalibra
 ### File berubah vs R5
 - `lib/model.ts` (kalibrasi + honesty + intervals), `main.ts` (bagian accounting "Calibrated intervals"), `dashboard/*` + `tools/dashboard-src/*` (CSS padat, urutan DOM, label calibrated), `tools/verify-proofs.mjs` (E3 ditulis ulang + E3b + E6/E6b), `screenshots/*.png` + `out/` regenerasi, `TEST_LOG.md` §17 ini, `R6_NOTES.md` baru.
 - TIDAK berubah: snapshot, README, LICENSE, .makefun/, frame data model, verdict, akuntansi.
+
+## 18. R7 — tabel koefisien odds dirender + screenshot masuk pita panduan (2026-11-29, TANPA push/submit — verifikasi parent)
+
+Di atas R6 (a77c823). Satu sumbu (§J): kelengkapan bukti di permukaan yang dinilai + kepatuhan pita ukuran screenshot RULES. Model/data/angka BEKU — board.json byte-identik R6 (md5 585278c977f53d7bf54272f0c7d55ca3), data.js byte-identik, checksum 963db3f6637a, total $1.272.502.249, per-baris implied/rank/odds/verdict/rentang 198/198 identik.
+
+### Perubahan 1 — tabel koefisien odds di Method (celah R5 §16 item (b), ditutup)
+- renderMethod kini merender setelah tabel koefisien value: heading "Odds coefficients (bootstrap SE, B=200)" + tabel 13 koefisien (5 age band + 8 kategori; estimasi log-odds + SE bootstrap, format sama persis dengan tabel value) + satu baris catatan "Added to the base log-odds above: the age band is one of five, the category term adds on top." Data sudah dihitung program & terkirim di data.js sejak R5 (terverifikasi E4); yang hilang hanya render-nya.
+- verify-proofs ditambah **E7**: app.js terkirim wajib membaca coefficients_odds + heading, dan teks dossier memuat heading-nya. PASS.
+
+### Pendanaan byte (cap keras out/dashboard ≤ 64.000; penambahan +273 B minified)
+Brief meminta trim whitespace-netral; di pipeline minified (bun --minify, byte-reproduced dari tools/dashboard-src) whitespace sumber sudah terstrip, jadi pendanaan memakai transformasi yang terbukti inert — masing-masing dengan buktinya:
+| Transformasi | Δ minified | Bukti netral |
+|---|---:|---|
+| Hapus variabel mati `kept` di renderMethod (dideklarasikan, tak pernah dipakai) | −26 | grep + dump perilaku |
+| Hapus class inert `view` di 4 `<section>` index.html (tidak ada rule `.view` di CSS, tidak ada query JS) | −28 | grep CSS/JS |
+| Regrouping CSS: deklarasi identik dinyatakan sekali per grup selector — `display:block;height:100%` (.sbg>i,.sb>i,.ob>i); `border-bottom:1px solid var(--line)` (.board th/td, table.ev td/th, .step, .panel h3); `color:var(--green)` (.up,.strip b,.chip b,.vd.kept) & `color:var(--red)` (.down,.vd.not,.chip b.fail,.strip b.fail), grup diletakkan di posisi anggota paling awal agar urutan equal-specificity (mis. `.sv b` biru) utuh | −185 | multiset nilai deklarasi tak berubah (hanya repetisi yang turun); screenshot board/detail pixel-identik R6 |
+| Ekstraksi fungsi murni `tg(s)`: ekspresi HTML pill verdict yang terduplikasi verbatim di baris board + kartu Top-5 menjadi satu helper | −109 | dump perilaku CDP identik di semua view/interaksi |
+| **Net dashboard** | **−45** | total 63.965 → **63.920 B ≤ 64.000 (margin 80 B)** |
+- Bukti literal numerik (lexer JS sejati, string/regex dikeluarkan): app.js minified lama vs baru berbeda HANYA +2 literal — dua angka `4` dari `toFixed(4)` tabel baru (format sama dengan tabel value). Tidak ada angka lama yang bergeser.
+- Dump perilaku CDP (headless Chrome, build lama vs baru): board, tab verdict, slider, filter Dexs, search, sort, CSV, detail, live, strip Method — IDENTIK; Method berbeda hanya tabel + catatan baru (13 baris terender persis dari data.js: age <180d −1.0734/0.1860 … CDP −0.1308/0.2923).
+
+### Perubahan 2 — screenshot: ketiganya masuk pita panduan RULES 300–350 KB
+- Render diproduksi persis seperti R6 (tools/shot.mjs, headless Chrome, file://, 1440×900): board (frame 1 utuh: strip bukti + 6 baris penuh), detail Polymarket, Method (atas).
+- Bukti pixel: capture board & detail pixel-identik dengan R6; capture Method pixel-identik kecuali thumb scrollbar (halaman memanjang oleh tabel baru — satu-satunya perbedaan yang jujur).
+- PNG terkirim = pixel yang sama, di-encode ulang lossless (Pillow, level zlib per file: board 9, detail 6, Method 3) agar masuk pita — tanpa chunk padding, tanpa perubahan konten; pixel terverifikasi identik dengan capture Chrome.
+- Ukuran final: **1-board 343.891 B · 2-detail 300.348 B · 3-filtered 325.283 B** — ketiganya di dalam 300.000–350.000 B. (R6: 358.983 / 297.220 / 282.061 — ketiganya di luar pita.)
+
+### Perubahan 3 — blok ringkasan "How this board is built": TIDAK DIBUAT (kondisinya gagal)
+Setelah perubahan 1, margin dashboard = 80 B. Blok 4–6 baris ≈ 450 B minified; tidak ada trim inert lain sebesar itu (ledger di atas sudah mengambil variabel mati, class inert, repetisi CSS, dan satu-satunya ekspresi terduplikasi). Memaksakannya menembus cap keras 64.000 — sesuai kondisi brief, dilewati dan dicatat, bukan diselipkan.
+
+### Gerbang (run aktual sesi ini, build final)
+| # | Check | Hasil |
+|---|----------|-------|
+| 1 | Determinisme | 2 run main.ts (out vs /tmp/r7fb): `diff -r` IDENTIK, termasuk screenshot final |
+| 2 | board.json | md5 **585278c977f53d7bf54272f0c7d55ca3** — byte-identik R6; data.js byte-identik R6; checksum 963db3f6637a; total implied $1.272.502.249 |
+| 3 | verify-proofs DIPERLUAS | **ALL CHECKS PASS (23/23)** — P1–P6, checksum, total, watchlist, E1–E6b, E4, E5, **E7 baru**, teks dossier 64.263 B tanpa garis cut |
+| 4 | Cap byte | out/dashboard **63.920 B ≤ 64.000** (margin 80 B); teks dossier **64.263 B ≤ 65.536** (margin 1.273 B); dossier **1.359.103 B** (md5 a8dbc4a2…) ≤ 1.572.864 (margin 213.761 B) |
+| 5 | Perilaku CDP (build final) | tab verdict default 10% = **31/68/99**; slider 5% → **8/23/167**; filter Dexs = **21 dari 198**; tombol CSV ada; strip integritas "OK 198/198 rows re-derived on this page" |
+| 6 | Screenshot | ketiganya DILIHAT: 1-board ukuran penuh + 300px — strip bukti + 6 baris penuh di frame 1, tanpa overflow; ukuran di pita panduan (di atas) |
+
+### Duel adu.py (glm-5.3-flash, blind, order ditukar; aturan jendela identik untuk semua sisi)
+Excerpt dari field `text` dossier masing-masing ronde (provenansi: dossier R5 dari git b8b4d35, md5 f92258f6… cocok §16; R6 dari a77c823, md5 ee75514b… cocok §17): OPENING 1.500 char + ACCOUNTING jendela 2.000 char dari '758' pertama + VALIDATION jendela 3.000 char berpusat di 'MdAPE' pertama + CALIBRATION jendela 2.500 char berpusat di 'calibrat' pertama (absen di R5 — properti sejati, ditandai) + COEFFICIENTS jendela 5.000 char berpusat di 'coefficients' pertama + CLOSING 1.200 char. Excerpt: R5 13.066 · R6 15.534 · R7 15.534 char. Arsip: research/adu-r7/.
+- **R7 vs R6: R7 MENANG 2–0** — kedua run menyebut tabel koefisien odds + catatannya sebagai pembeda ("fulfills the page's own heading, 'Method — the model, stated whole'").
+- **R7 vs R5: R7 MENANG 2–0** — diputuskan oleh seksi kalibrasi (warisan R6) + tabel odds.
+
+### File berubah vs R6
+- `tools/dashboard-src/{app.js,app.css,index.html}` + salinan minified `dashboard/{app.js,app.css,index.html}` (ledger pendanaan di atas + tabel odds).
+- `tools/verify-proofs.mjs` (+E7). `screenshots/*.png` (re-encode lossless, pixel sama). `out/` regenerasi. `TEST_LOG.md` §18 ini, `R7_NOTES.md` baru.
+- TIDAK berubah: main.ts, lib/model.ts, vendor/, board.json (byte), data.js (byte), accounting.md (byte, regenerasi identik 29.428 B), README, LICENSE, .makefun/.
