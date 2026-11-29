@@ -411,3 +411,42 @@ Pemotongan demi pendanaan (dilaporkan, bukan disembunyikan): (a) panel range-hon
 - `tools/verify-proofs.mjs`: diperluas (P2b, P5b, checksum, total, watchlist, E1–E5). `tools/dashboard-src/`: sumber dashboard terbaca (provenance minifikasi).
 - `screenshots/*.png` + `out/`: regenerasi penuh. `TEST_LOG.md`: §16 ini.
 - TIDAK berubah: main.ts (checksum dihitung di dalam buildRadar dari string board yang sama), snapshot, README, LICENSE, .makefun/.
+
+## 17. R6 — kalibrasi ulang interval + frame-1 board (2026-11-29, TANPA push/submit — penyelesaian + verifikasi sesi lanjutan)
+
+Dua tuas saja (§J), di atas R5 (b8b4d35). Model BEKU: nilai titik, peringkat, model value (peer/growth/maturity), odds hybrid-2, logika verdict, akuntansi 758 — tidak berubah. Dibuktikan konkret: board.json R6 vs R5 — 198/198 implied_value_usd dan rank IDENTIK, token_odds 198/198 identik, verdict 198/198 identik; satu-satunya field baris yang berubah: implied_low_usd / implied_high_usd (198/198).
+
+### Metode kalibrasi (lib/model.ts: intervalCalibration + calibratedIntervals)
+- Setiap protokol validasi traded (n=95) diprediksi leave-one-out (peer mengecualikan dirinya); residual log = log(cap aktual / prediksi LOO) model value beku (sebelum faktor odds — odds tetap faktor titik).
+- Kuantil empiris nearest-rank dari residual itu, dibulatkan 4 desimal dan dikirim di data.js (`calibration`): q10 −2,2515 · q25 −0,9191 · q75 1,7601 · q90 2,5284 → faktor ×0,1053 / ×0,3989 / ×5,812 / ×12,53. Conformal-style: faktor SAMA untuk semua baris, tidak ada lebar per-baris yang dipilih tangan.
+- Band baris = nilai titik × exp(q). Rentang peringkat diturunkan dari band saja: peringkat bila nilai baris di tepi P90 (rank_p10) / P10 (rank_p90), baris lain di nilai titik. Bootstrap peer-multiple lama (yang hanya memvariasikan peer multiple) diganti total; meta bootstrap yang tersisa hanya untuk SE koefisien (E4, tidak berubah).
+- scoreOne low/high lama (w = 0,35 + (1−odds)×0,35, rumus tangan) diganti ujung P10/P90 terkalibrasi.
+
+### Kejujuran rentang — sebelum (R5) vs sesudah (R6), persis seperti dicetak program (E3 dihitung ulang independen)
+| Split | Metrik | R5 | R6 |
+|---|---|---|---|
+| LOO | within ×3 | 0,4421 (44,2%) | 0,4421 (44,2%) — nilai titik beku, memang tidak bergerak |
+| LOO | inside P25–P75 (stated 50%) | 0,1263 (12,6%) | **0,5053 (50,5%)** |
+| LOO | inside P10–P90 (stated 80%) | 0,2316 (23,2%) | **0,8000 (80,0%)** |
+| WF | within ×3 | 0,3793 | 0,3793 |
+| WF | inside P25–P75 (stated 50%) | 0,069 (6,9%) | **0,4828 (48,3%)** |
+| WF | inside P10–P90 (stated 80%) | 0,1724 (17,2%) | **0,7586 (75,9%)** |
+Pengungkapan tercetak di halaman (Method + accounting.md): baris LOO mengkalibrasi dan mengukur pada residual yang sama → dekat level stated secara konstruksi; baris WF adalah bacaan out-of-sample jujur (faktor dikalibrasi hanya di 70% tertua, diterapkan ke 30% terbaru) — 48,3% / 75,9%, sedikit di bawah stated, dicetak apa adanya. Harga kejujuran ini: band jauh lebih lebar (median lebar P90−P10 naik; #1 Polymarket International $177.176.682 → P10 $18.646.294 – P90 $2.220.632.709; rentang peringkat melebar, #1 = 1–16).
+
+### Frame-1 board (dashboard-src + salinan minified)
+- CSS dipadatkan (padding/margin/font di header, KPI, akuntansi, filter, baris tabel) dan urutan DOM diubah: formula naik ke header, panel bukti (#ev) pindah ke bawah tabel. Hasil terverifikasi visual ukuran penuh: **6 baris tabel penuh terlihat di frame 1440×900** (baris ke-7 mulai tampak di tepi bawah); R5 = 0 baris.
+- Teks yang berubah karena kalibrasi: kartu KPI range honesty kini "44% · 51% / 80% vs stated 50% / 80%"; label "bootstrap" → "calibrated" di footer board, detail ("calibrated rank range", "Range (calibrated on held-out residuals)"), dan paragraf Method range honesty ditulis ulang sesuai metode baru.
+
+### Gerbang (run aktual sesi ini)
+| # | Check | Hasil |
+|---|---|---|
+| 1 | Audit diff | PASS — kalibrasi prinsipil dari residual held-out, seragam; tidak ada nilai tangan per baris; invariansi titik dibuktikan per baris (di atas) |
+| 2 | Determinisme | 2 run main.ts (out vs /tmp/tr6b): `diff -r` IDENTIK; board.json md5 585278c977f53d7bf54272f0c7d55ca3 (R5: cb49fcfc…) |
+| 3 | verify-proofs DIPERLUAS | **ALL CHECKS PASS (22/22)** — termasuk E3b kuantil kalibrasi dihitung ulang (n=95, q cocok persis), E6 band tiap baris = titik × exp(kuantil) 198/198, E6b rentang peringkat = hitungan one-at-a-time 198/198; checksum board baru 963db3f6637a (berubah karena low/high berubah; total implied tetap $1.272.502.249) |
+| 4 | Screenshot | tools/shot.mjs 1440×900, ketiganya DILIHAT: 1-board 358.983 B (md5 3577e729…) — 6 baris penuh di frame 1; 2-detail 297.220 B (915d418d…) — Polymarket, track range terkalibrasi P10 $18,6M–P90 $2,22B; 3-filtered (Method) 282.061 B (ec451b45…). Catatan: 1-board 359 KB sedikit di atas panduan 300–350 KB RULES (bukan cap; R4 pernah 388 KB) — konsekuensi 6 baris tampil |
+| 5 | Caps | dashboard terkirim (out/dashboard, 4 file incl. accounting.md 29.428) = **63.965 B ≤ 64.000 (margin 35 B)**; 3 file dashboard: app.css 7.828 + app.js 23.221 + index.html 3.488 = 34.537 B; sumber terbaca (dashboard-src): 7.998 + 27.893 + 3.488 = 39.379 B; dossier **1.317.482 B ≤ 1,5 MiB** (md5 ee75514b3cc93cb568bd864d6255102e); teks dossier 64.308 B ≤ 65.536 (margin 1.228 B) |
+| 6 | Perilaku CDP | harness /tmp/behave.mjs atas build minified DAN sumber terbaca — dump IDENTIK: 198 baris, integritas "OK 198/198", filter Dexs = 21 baris, search polymarket = 1, sort TVL bekerja, klik baris → detail ("calibrated rank range"), tab Live = 24 baris, tab Method memuat teks kalibrasi, slider share 10%→5% mengubah tab verdict 31/68/99 → 8/23/167 dan KPI farm-worth 31→8, tombol CSV ada |
+
+### File berubah vs R5
+- `lib/model.ts` (kalibrasi + honesty + intervals), `main.ts` (bagian accounting "Calibrated intervals"), `dashboard/*` + `tools/dashboard-src/*` (CSS padat, urutan DOM, label calibrated), `tools/verify-proofs.mjs` (E3 ditulis ulang + E3b + E6/E6b), `screenshots/*.png` + `out/` regenerasi, `TEST_LOG.md` §17 ini, `R6_NOTES.md` baru.
+- TIDAK berubah: snapshot, README, LICENSE, .makefun/, frame data model, verdict, akuntansi.

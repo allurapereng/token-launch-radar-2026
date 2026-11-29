@@ -91,8 +91,11 @@ const ov = radar.odds_validation;
 const vf = radar.validation;
 const verdictCounts = { farm: 0, thin: 0, skip: 0 };
 for (const r of radar.rows) verdictCounts[r.verdict] += 1;
-const bootWidths = radar.rows.map((r) => (r.value_p90_usd - r.value_p10_usd) / r.implied_value_usd).sort((a, b) => a - b);
-const bootMedianWidth = bootWidths[Math.floor(bootWidths.length / 2)]!;
+const calWidths = radar.rows.map((r) => (r.value_p90_usd - r.value_p10_usd) / r.implied_value_usd).sort((a, b) => a - b);
+const calMedianWidth = calWidths[Math.floor(calWidths.length / 2)]!;
+const cal = radar.calibration;
+const hon = radar.evidence.range_honesty;
+const cf = (q: number): string => `x${Math.exp(q).toFixed(4)}`;
 const narrowRanks = radar.rows.filter((r) => r.rank_p90 - r.rank_p10 <= 3).length;
 const topRow = radar.rows[0]!;
 const grouped = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -142,9 +145,9 @@ const accountingText = [
   '',
   ...radar.rows.map((r) => `- #${r.rank} ${r.slug}: all-in $${r.all_in_cost_usd.toFixed(2)} (gas $${r.total_gas_usd} + $${r.tbill_opportunity_usd.toFixed(2)} forgone yield on $${r.min_capital_usd} over ${r.hold_days} days) = ${sharePct(r.breakeven_share)} of implied → ${r.verdict.toUpperCase()}`),
   '',
-  '## Bootstrap intervals — uncertainty around the frozen fit',
+  '## Calibrated intervals',
   '',
-  `The peer multiples are the model's fitted component, fitted on the ${radar.bootstrap.n_fit} traded protocols of the snapshot — each already records a token, with positive TVL and market cap (the peerMultiples filter). They are bootstrapped: ${radar.bootstrap.b} resamples of that fitting set, drawn with replacement under a fixed seed (${radar.bootstrap.seed}, mulberry32), each refitting the multiples with the same shrinkage; every row is re-scored with only its peer multiple swapped. Size, growth, maturity and odds stay at their point values — the odds are a census of the whole snapshot, not a sample fit. Intervals are P10–P90 by nearest rank, of value and of rank; they ride in data.js and in each row's detail view. Point values and the ranking do not change. Median interval width across the board: ${(bootMedianWidth * 100).toFixed(1)}% of the point value; ${narrowRanks} of ${radar.rows.length} rows hold a rank range of 3 places or narrower; #1 (${topRow.slug}) spans $${grouped(topRow.value_p10_usd)}–$${grouped(topRow.value_p90_usd)} and ranks #${topRow.rank_p10}–#${topRow.rank_p90} across replicates. Only the peer multiple varies, so the intervals understate total uncertainty.`,
+  `No band is fitted per row. Each of the ${cal.n} traded validation protocols is predicted leaving itself out; the log-residuals log(actual cap / predicted) are collected, and their empirical quantiles set every row's factors: P10 ${cf(cal.q10)}, P25 ${cf(cal.q25)}, P75 ${cf(cal.q75)}, P90 ${cf(cal.q90)} (conformal-style). A row's band is its point value times those factors — and its rank range is the rank it would take with its own value at a band edge, every other row at its point value. Leave-one-out coverage: inside P25-P75 ${(hon.loo.in2575 * 100).toFixed(1)}% (stated 50%), inside P10-P90 ${(hon.loo.in1090 * 100).toFixed(1)}% (stated 80%), n=${hon.loo.n} — that split calibrates and measures on the same residuals, so it lands near the stated levels by construction. Walk-forward (the out-of-sample read): factors calibrated on residuals inside the older 70% only, applied to the newer 30% — inside P25-P75 ${(hon.wf.in2575 * 100).toFixed(1)}%, inside P10-P90 ${(hon.wf.in1090 * 100).toFixed(1)}%, n=${hon.wf.n}. Median band width (P90 - P10): ${(calMedianWidth * 100).toFixed(1)}% of the point value; #1 (${topRow.slug}) spans $${grouped(topRow.value_p10_usd)}-$${grouped(topRow.value_p90_usd)}, ranks #${topRow.rank_p10}-#${topRow.rank_p90}.`,
   '',
   '## Determinism',
   '',
