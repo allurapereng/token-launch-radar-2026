@@ -22,8 +22,11 @@ import { createHash } from 'node:crypto';
 //                  whole snapshot; an ablation over five candidate features
 //                  (age, size, growth, chain count, category) kept only age
 //                  and category — see ablateOdds and TEST_LOG section 16
-//   range        = implied x (1 - w) .. implied x (1 + w),
-//                  w = 0.35 + (1 - odds) x 0.35: less certain, wider range
+//   range        = the calibrated P10-P90 band: implied x exp(q10) ..
+//                  implied x exp(q90), where the q are the empirical
+//                  quantiles of the value model's own leave-one-out
+//                  log-residuals on the traded comps (conformal-style
+//                  calibration; see intervalCalibration)
 //
 // Each value term (peer, size, growth, maturity) is kept only when it lowers
 // the held-out error on BOTH validation tests, or lowers it on one by more
@@ -247,6 +250,8 @@ export interface RadarData {
   board_checksum: string;
   tbill_assumption: number;
   bootstrap: BootstrapMeta;
+  /** The interval calibration the rows' bands and rank ranges are built from (log-residual quantiles, shipped so the checker recomputes them). */
+  calibration: IntervalCalibration;
   proofs: string[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -513,6 +518,7 @@ function scoreOne(
   peers: { byCategory: Map<string, number>; global: number },
   odds: OddsModel,
   terms: TermsUsed,
+  cal: IntervalCalibration,
 ): { implied: number; low: number; high: number; odds: number; peerMultiple: number; sizeF: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
   const age = ageDays(asOf, p.listed_at);
   const peerMultiple = terms.peer ? (peers.byCategory.get(p.category ?? 'Uncategorised') ?? peers.global) : peers.global;
@@ -522,11 +528,10 @@ function scoreOne(
   const mMult = terms.maturity ? maturityMultiplier(age, model) : 1;
   const od = oddsFromModel(odds, p.category, age);
   const implied = Math.max(1, Math.round(p.tvl_usd * peerMultiple * sizeF * gMult * mMult * od));
-  const w = model.range_base + (1 - od) * model.range_odds;
   return {
     implied,
-    low: Math.max(1, Math.round(implied * (1 - w))),
-    high: Math.round(implied * (1 + w)),
+    low: Math.max(1, Math.round(implied * Math.exp(cal.q10))),
+    high: Math.round(implied * Math.exp(cal.q90)),
     odds: od,
     peerMultiple,
     sizeF,
@@ -909,7 +914,7 @@ export interface OddsAblationStep {
   verdict: string;
 }
 
-/** Range calibration on one held-out split: shares of real market caps the model's ranges actually captured. */
+/** Range calibration on one held-out split: shares of real market caps inside the calibrated bands. */
 export interface HonestySplit {
   n: number;
   within3: number;
@@ -921,6 +926,21 @@ export interface HonestySplit {
 export interface RangeHonesty {
   loo: HonestySplit;
   wf: HonestySplit;
+}
+
+/**
+ * The interval calibration: empirical quantiles of the value model's
+ * leave-one-out log-residuals on the traded validation set, at the
+ * precision data.js ships, so the page and the checker apply exactly the
+ * factors the program applied. A row's P25–P75 band is its point value
+ * times exp(q25)..exp(q75); its P10–P90 band times exp(q10)..exp(q90).
+ */
+export interface IntervalCalibration {
+  n: number;
+  q10: number;
+  q25: number;
+  q75: number;
+  q90: number;
 }
 
 /** One fitted coefficient with its bootstrap standard error. */
@@ -1110,81 +1130,110 @@ export function ablateOdds(snapshot: Snapshot, model: ModelConstants = MODEL): O
   return rows;
 }
 
+/** Nearest-rank quantile of an ascending array: the convention every interval in this program uses. */
+const nearestRank = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))]!;
+
+/** The non-peer factors of a held-out prediction, under the kept terms. */
+function heldOutFactors(p: SnapshotProtocol, terms: TermsUsed, model: ModelConstants, asOf: string): number {
+  let v = 1;
+  if (terms.size) v *= sizeFactor(p.tvl_usd, model);
+  if (terms.growth) v *= growthMultiplier(p.change_7d, model).mult;
+  if (terms.maturity) v *= maturityMultiplier(ageDays(asOf, p.listed_at), model);
+  return v;
+}
+
+type LogRow = { slug: string; cat: string; log: number };
+const toLogRows = (ps: SnapshotProtocol[]): LogRow[] =>
+  ps.map((q) => ({ slug: q.slug, cat: q.category ?? 'Uncategorised', log: Math.log((q.mcap_usd as number) / q.tvl_usd) }));
+
+/** The shrunk category log-median of a pool of traded comps, or the pool's global log-median when the peer term is off. */
+function catLogMedian(pool: LogRow[], p: SnapshotProtocol, terms: TermsUsed): number {
+  const g = median(pool.map((e) => e.log));
+  if (!terms.peer) return g;
+  return shrunkLogMedian(
+    pool.filter((e) => e.cat === (p.category ?? 'Uncategorised')).map((e) => e.log),
+    g,
+  );
+}
+
+/** Leave-one-out predictions over a set of traded comps: each protocol's peers exclude itself. */
+function looPredictions(set: SnapshotProtocol[], terms: TermsUsed, model: ModelConstants, asOf: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const p of set) {
+    const pool = toLogRows(set.filter((q) => q.slug !== p.slug));
+    out.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catLogMedian(pool, p, terms)) * heldOutFactors(p, terms, model, asOf)));
+  }
+  return out;
+}
+
+/** Empirical residual quantiles -> a calibration (log quantiles, rounded to the 4 decimals data.js ships). */
+function calibrationFromResiduals(residuals: number[]): IntervalCalibration {
+  const s = [...residuals].sort((a, b) => a - b);
+  return {
+    n: s.length,
+    q10: round4(nearestRank(s, 0.1)),
+    q25: round4(nearestRank(s, 0.25)),
+    q75: round4(nearestRank(s, 0.75)),
+    q90: round4(nearestRank(s, 0.9)),
+  };
+}
+
 /**
- * Range honesty: whether the model's ranges capture real market caps at
- * the rates they state. On each held-out split, every traded protocol's
- * predicted value is bootstrapped (B resamples of the fitting split under
- * the program's seed, refitting the peer medians each time, the target
- * itself excluded on the leave-one-out split), giving a P25–P75 and a
- * P10–P90 per protocol; the table reports the share of real caps inside
- * each (stated: 50% and 80%) and the share of point predictions within
- * ×3 of the real cap. The intervals vary only the peer multiple, like the
- * board's own bootstrap, so under-coverage is expected and printed, not
- * tuned away.
+ * The production calibration: leave-one-out residuals of the frozen value
+ * model over the whole traded validation set (each protocol predicted by
+ * peers that exclude itself), turned into band factors. Conformal-style:
+ * the bands are the model's own held-out error distribution, applied
+ * uniformly to every row — no per-row width is chosen by hand. The
+ * residuals are of the value model before the odds factor (the validation
+ * target is the traded cap itself); the odds stay a point factor, so the
+ * bands calibrate the value model's spread, not the launch outcome.
+ */
+export function intervalCalibration(snapshot: Snapshot, terms: TermsUsed, model: ModelConstants = MODEL): IntervalCalibration {
+  const set = validationSet(snapshot.protocols);
+  const loo = looPredictions(set, terms, model, snapshot.as_of);
+  return calibrationFromResiduals(set.map((p) => Math.log((p.mcap_usd as number) / loo.get(p.slug)!)));
+}
+
+/**
+ * Range honesty, re-measured against the calibrated bands: on each split,
+ * the share of real caps inside the P25–P75 band (stated 50%) and the
+ * P10–P90 band (stated 80%) the calibration assigns, and the share of
+ * point predictions within ×3 of the real cap. The leave-one-out row
+ * calibrates and measures on the same residuals, so it lands near the
+ * stated levels by construction; the walk-forward row is the honest
+ * out-of-sample read — its factors are calibrated on leave-one-out
+ * residuals inside the older 70% only, then applied to predictions for
+ * the newer 30% fitted on that same training window.
  */
 export function rangeHonesty(snapshot: Snapshot, terms: TermsUsed, model: ModelConstants = MODEL): RangeHonesty {
   const set = validationSet(snapshot.protocols);
   const asOf = snapshot.as_of;
-  const pctOf = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))]!;
-  const factors = (p: SnapshotProtocol): number => {
-    let v = 1;
-    if (terms.size) v *= sizeFactor(p.tvl_usd, model);
-    if (terms.growth) v *= growthMultiplier(p.change_7d, model).mult;
-    if (terms.maturity) v *= maturityMultiplier(ageDays(asOf, p.listed_at), model);
-    return v;
-  };
-  const catMedian = (pool: { slug: string; cat: string; log: number }[], p: SnapshotProtocol): number => {
-    const g = median(pool.map((e) => e.log));
-    if (!terms.peer) return g;
-    return shrunkLogMedian(
-      pool.filter((e) => e.cat === (p.category ?? 'Uncategorised')).map((e) => e.log),
-      g,
-    );
-  };
-  const toLogs = (ps: SnapshotProtocol[]): { slug: string; cat: string; log: number }[] =>
-    ps.map((q) => ({ slug: q.slug, cat: q.category ?? 'Uncategorised', log: Math.log((q.mcap_usd as number) / q.tvl_usd) }));
-  const looPoint = new Map<string, number>();
-  for (const p of set) {
-    const pool = toLogs(set.filter((q) => q.slug !== p.slug));
-    looPoint.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catMedian(pool, p)) * factors(p)));
-  }
-  const bootDist = (fitSet: SnapshotProtocol[], targets: SnapshotProtocol[], exclude: boolean): Map<string, number[]> => {
-    const rand = mulberry32(BOOTSTRAP_SEED);
-    const dist = new Map<string, number[]>(targets.map((p) => [p.slug, []]));
-    for (let b = 0; b < BOOTSTRAP_B; b++) {
-      const sample: SnapshotProtocol[] = new Array(fitSet.length);
-      for (let i = 0; i < fitSet.length; i++) sample[i] = fitSet[Math.floor(rand() * fitSet.length)]!;
-      const logs = toLogs(sample);
-      for (const p of targets) {
-        const pool = exclude ? logs.filter((e) => e.slug !== p.slug) : logs;
-        dist.get(p.slug)!.push(Math.max(1, p.tvl_usd * Math.exp(catMedian(pool, p)) * factors(p)));
-      }
-    }
-    return dist;
-  };
-  const summarize = (targets: SnapshotProtocol[], point: Map<string, number>, dist: Map<string, number[]>): HonestySplit => {
+  const summarize = (targets: SnapshotProtocol[], point: Map<string, number>, cal: IntervalCalibration): HonestySplit => {
     let within3 = 0;
     let in2575 = 0;
     let in1090 = 0;
     for (const p of targets) {
       const actual = p.mcap_usd as number;
-      if (Math.abs(Math.log(point.get(p.slug)! / actual)) <= Math.log(3)) within3 += 1;
-      const ds = [...dist.get(p.slug)!].sort((a, b) => a - b);
-      if (actual >= pctOf(ds, 0.25) && actual <= pctOf(ds, 0.75)) in2575 += 1;
-      if (actual >= pctOf(ds, 0.1) && actual <= pctOf(ds, 0.9)) in1090 += 1;
+      const pred = point.get(p.slug)!;
+      if (Math.abs(Math.log(pred / actual)) <= Math.log(3)) within3 += 1;
+      if (actual >= pred * Math.exp(cal.q25) && actual <= pred * Math.exp(cal.q75)) in2575 += 1;
+      if (actual >= pred * Math.exp(cal.q10) && actual <= pred * Math.exp(cal.q90)) in1090 += 1;
     }
     const n = targets.length;
     return { n, within3: round4(within3 / n), in2575: round4(in2575 / n), in1090: round4(in1090 / n) };
   };
-  const loo = summarize(set, looPoint, bootDist(set, set, true));
+  const looPoint = looPredictions(set, terms, model, asOf);
+  const loo = summarize(set, looPoint, calibrationFromResiduals(set.map((p) => Math.log((p.mcap_usd as number) / looPoint.get(p.slug)!))));
   const byDate = [...set].sort((a, b) => ((a.listed_at as string) < (b.listed_at as string) ? -1 : 1));
   const cut = Math.floor(byDate.length * 0.7);
   const train = byDate.slice(0, cut);
   const test = byDate.slice(cut);
-  const trainLogs = toLogs(train);
+  const trainLoo = looPredictions(train, terms, model, asOf);
+  const wfCal = calibrationFromResiduals(train.map((p) => Math.log((p.mcap_usd as number) / trainLoo.get(p.slug)!)));
+  const trainLogs = toLogRows(train);
   const wfPoint = new Map<string, number>();
-  for (const p of test) wfPoint.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catMedian(trainLogs, p)) * factors(p)));
-  const wf = summarize(test, wfPoint, bootDist(train, test, false));
+  for (const p of test) wfPoint.set(p.slug, Math.max(1, p.tvl_usd * Math.exp(catLogMedian(trainLogs, p, terms)) * heldOutFactors(p, terms, model, asOf)));
+  const wf = summarize(test, wfPoint, wfCal);
   return { loo, wf };
 }
 
@@ -1358,14 +1407,14 @@ export function rederiveImpliedRaw(
   return p.tvl_usd * peerMultiple * sizeF * gMult * mMult * od;
 }
 
-/** The bootstrap's record: how many replicates, which seed, how large the fitting set was. */
+/** The coefficients bootstrap's record: how many replicates, which seed, how large the fitting set was. */
 export interface BootstrapMeta {
   b: number;
   seed: number;
   n_fit: number;
 }
 
-/** One row's bootstrap interval: the P10–P90 of its implied value and of its rank across replicates. */
+/** One row's calibrated interval: the P10–P90 and P25–P75 bands of its implied value, and the rank range derived from them. */
 export interface RowInterval {
   value_p10_usd: number;
   value_p90_usd: number;
@@ -1388,65 +1437,42 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Bootstrap intervals around the frozen fit. The fitting set — the traded
- * protocols the peer multiples are fitted on (the same filter peerMultiples
- * itself applies) — is resampled with replacement BOOTSTRAP_B times under
- * a fixed seed; each resample refits the peer multiples with the same
- * shrinkage, and every board row is re-scored with only its peer multiple
- * swapped for the resample's. Size, growth, maturity and odds stay at
- * their point values: the odds are a census of the whole snapshot, not a
- * sample fit, so they carry no resampling uncertainty here. Point values
- * and the ranking do not move; the intervals are P10–P90 by nearest rank
- * of the replicates, for value and for rank alike.
+ * Calibrated intervals around the frozen fit. Every row's bands are its
+ * point value times the calibration's factors — the same factors for
+ * every row, from the value model's held-out residual distribution. The
+ * rank range is derived from the bands alone: rank_p10 is the rank the
+ * row would take if its own value landed at its P90 while every other
+ * row stayed at its point value; rank_p90 the rank if it landed at its
+ * P10. Point values and the ranking do not move.
  */
-export function bootstrapIntervals(
-  snapshot: Snapshot,
-  board: BoardRow[],
-  terms: TermsUsed,
-  model: ModelConstants = MODEL,
-): { meta: BootstrapMeta; intervals: Map<string, RowInterval> } {
-  const fit = snapshot.protocols.filter((p) => !isPreToken(p) && p.tvl_usd > 0 && (p.mcap_usd ?? 0) > 0);
-  const odds = fitOddsModel(snapshot.protocols, snapshot.as_of);
-  const fixed = board.map((row) => {
-    const sizeF = terms.size ? sizeFactor(row.tvl_usd, model) : 1;
-    const { mult: g } = growthMultiplier(row.change_7d, model);
-    const gMult = terms.growth ? g : 1;
-    const mMult = terms.maturity ? maturityMultiplier(row.age_days, model) : 1;
-    const od = oddsFromModel(odds, row.category, row.age_days);
-    return { row, sizeF, gMult, mMult, od };
-  });
-  const rand = mulberry32(BOOTSTRAP_SEED);
-  const values: number[][] = board.map(() => []);
-  const ranks: number[][] = board.map(() => []);
-  for (let b = 0; b < BOOTSTRAP_B; b++) {
-    const sample: SnapshotProtocol[] = new Array(fit.length);
-    for (let i = 0; i < fit.length; i++) sample[i] = fit[Math.floor(rand() * fit.length)]!;
-    const peers = peerMultiples(sample);
-    const implied = fixed.map(({ row, sizeF, gMult, mMult, od }) => {
-      const peer = terms.peer ? (peers.byCategory.get(row.category ?? 'Uncategorised') ?? peers.global) : peers.global;
-      return Math.max(1, Math.round(row.tvl_usd * peer * sizeF * gMult * mMult * od));
-    });
-    implied.forEach((v, i) => values[i]!.push(v));
-    const order = implied
-      .map((v, i) => ({ v, i, slug: board[i]!.slug }))
-      .sort((x, y) => y.v - x.v || (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0));
-    order.forEach((o, pos) => ranks[o.i]!.push(pos + 1));
-  }
-  const pct = (sorted: number[], p: number): number => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]!;
+export function calibratedIntervals(board: BoardRow[], cal: IntervalCalibration): Map<string, RowInterval> {
+  const f10 = Math.exp(cal.q10);
+  const f25 = Math.exp(cal.q25);
+  const f75 = Math.exp(cal.q75);
+  const f90 = Math.exp(cal.q90);
+  const points = board.map((r) => r.implied_value_usd);
   const intervals = new Map<string, RowInterval>();
   board.forEach((row, i) => {
-    const vs = [...values[i]!].sort((a, b) => a - b);
-    const rs = [...ranks[i]!].sort((a, b) => a - b);
+    const point = row.implied_value_usd;
+    const p10 = Math.max(1, Math.round(point * f10));
+    const p90 = Math.round(point * f90);
+    let best = 1;
+    let worst = 1;
+    points.forEach((v, k) => {
+      if (k === i) return;
+      if (v > p90) best += 1;
+      if (v > p10) worst += 1;
+    });
     intervals.set(row.slug, {
-      value_p10_usd: pct(vs, 0.1),
-      value_p90_usd: pct(vs, 0.9),
-      value_p25_usd: pct(vs, 0.25),
-      value_p75_usd: pct(vs, 0.75),
-      rank_p10: pct(rs, 0.1),
-      rank_p90: pct(rs, 0.9),
+      value_p10_usd: p10,
+      value_p90_usd: p90,
+      value_p25_usd: Math.max(1, Math.round(point * f25)),
+      value_p75_usd: Math.round(point * f75),
+      rank_p10: best,
+      rank_p90: worst,
     });
   });
-  return { meta: { b: BOOTSTRAP_B, seed: BOOTSTRAP_SEED, n_fit: fit.length }, intervals };
+  return intervals;
 }
 
 /**
@@ -1494,7 +1520,7 @@ export function coverProofs(
 // ---------------------------------------------------------------- board
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; validation: ValidationResult; terms: TermsUsed } {
+export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; validation: ValidationResult; terms: TermsUsed; calibration: IntervalCalibration } {
   const validation = validateTerms(snapshot, model);
   const terms: TermsUsed = {
     peer: validation.terms_kept.includes('peer'),
@@ -1504,6 +1530,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): {
   };
   const peers = peerMultiples(snapshot.protocols);
   const odds = fitOddsModel(snapshot.protocols, snapshot.as_of);
+  const cal = intervalCalibration(snapshot, terms, model);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug it names, whatever the model thinks of it.
@@ -1527,7 +1554,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): {
   }
 
   const scored = [...chosen.values()].map((p) => {
-    const s = scoreOne(p, snapshot.as_of, model, peers, odds, terms);
+    const s = scoreOne(p, snapshot.as_of, model, peers, odds, terms, cal);
     return { p, s };
   });
   scored.sort((a, b) => b.s.implied - a.s.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -1565,7 +1592,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): {
       farm_steps: steps.map(stepText),
     };
   });
-  return { board, validation, terms };
+  return { board, validation, terms, calibration: cal };
 }
 
 /** The live-token protocols, by market cap, for the dashboard's Live view. */
@@ -1585,7 +1612,7 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
-/** A board row's compact form for data.js, with its break-even plan and bootstrap interval. */
+/** A board row's compact form for data.js, with its break-even plan and calibrated interval. */
 export function radarRow(row: BoardRow, plan: FarmPlan, interval: RowInterval): RadarRow {
   return {
     rank: row.rank,
@@ -1627,7 +1654,7 @@ export function radarRow(row: BoardRow, plan: FarmPlan, interval: RowInterval): 
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const { board, validation, terms } = buildBoard(snapshot, model);
+  const { board, validation, terms, calibration } = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const accounted = {
@@ -1639,7 +1666,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const accounting = universeAccounting(snapshot, board);
   const peers = peerMultiples(snapshot.protocols);
   const oddsModel = fitOddsModel(snapshot.protocols, snapshot.as_of);
-  const boot = bootstrapIntervals(snapshot, board, terms, model);
+  const intervals = calibratedIntervals(board, calibration);
+  const fitCount = snapshot.protocols.filter((p) => !isPreToken(p) && p.tvl_usd > 0 && (p.mcap_usd ?? 0) > 0).length;
   const watch = new Set(snapshot.watchlist);
   const coefs = coefficients(snapshot, board, model);
   const radar: RadarData = {
@@ -1670,10 +1698,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_total_tvl_usd: board.reduce((a, r) => a + r.tvl_usd, 0),
     board_checksum: createHash('sha256').update(`${JSON.stringify({ rows: board })}\n`).digest('hex').slice(0, 12),
     tbill_assumption: TBILL_ASSUMPTION,
-    bootstrap: boot.meta,
+    bootstrap: { b: BOOTSTRAP_B, seed: BOOTSTRAP_SEED, n_fit: fitCount },
+    calibration,
     proofs: coverProofs(snapshot, board, accounting, terms, model),
     rows: board.map((row) => {
-      const rr = radarRow(row, farmPlan(row), boot.intervals.get(row.slug)!);
+      const rr = radarRow(row, farmPlan(row), intervals.get(row.slug)!);
       rr.watchlist = watch.has(row.slug);
       return rr;
     }),
