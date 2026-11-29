@@ -352,3 +352,62 @@ Yang dibaca juri dari dossier.json: **3 screenshot** (board, detail, filtered) l
 - `dashboard/index.html`: HANYA indentasi tab; nol perubahan konten.
 - `screenshots/*.png` + `out/`: regenerasi. `TEST_LOG.md`: §15 ini.
 - TIDAK berubah: board.json (byte), data.js (byte), accounting.md (byte), main.ts, lib/, vendor/, README, LICENSE, .makefun/.
+
+## 16. R5 — putaran kelengkapan (out-complete pesaing, bukti out-of-sample penuh) (2026-11-29, TANPA push/submit — verifikasi parent)
+
+Perintah user 12:27 CST ("Gas R5 — putaran kelengkapan sekarang"), lalu scope-upgrade di tengah build: user mengunggah screenshot board pesaing teratas dan memerintahkan "versi 5 buat lebih lengkap dari ini tetapi detail dan lebih modern". Satu sumbu (§J): kepadatan fitur NYATA di permukaan yang dinilai (3 screenshot + sumber dashboard). Angka/nilai/klaim BEKU kecuali model odds — yang memang diperintahkan untuk diuji ulang secara jujur (lihat pengungkapan model di bawah). Bahasa desain tetap R4 (gradasi/chip), bukan meniru angka/teks pesaing: kelas bukti yang sama dibangun dari snapshot tersegel kita sendiri, dihitung program kita sendiri.
+
+### Daftar celah pesaing → yang dibangun (A–J pada brief)
+1. **Enam kartu KPI bukti** — walk-forward miss 89,5% (n=29), range honesty 44% (×3, LOO), odds Brier 0,2515 vs base 0,2814, terms survived 3 of 4, farm-worth LIVE mengikuti skenario (31 pada default), watchlist 40/40. Tiga strip lama (integritas/validasi/proofs) dipertahankan: strip integritas tetap di header board; strip validasi + proofs pindah ke view Method (semua baris OK lama tetap tampil di halaman, substansi verbatim).
+2. **Formula satu baris** — chip ×term (peer/size/growth/maturity/odds); size tercoret karena gugur di validasi.
+3. **Bar akuntansi tersegmen 758** — ranked watchlist 40 / early 158, has-token priced comp 128 / no usable cap 288, set-aside 128/11/5/0; bar + legenda + 6 chip cek hijau (board recomputed, ranks monotone, totals equal $1.272.502.249, checksum 1a050819a80c · main.ts, watchlist 40/40, ledger 758/758) — semua chip dihitung LIVE di halaman dari data.js.
+4. **Panel bukti out-of-sample** — ablasi value (6 langkah: flat → +global → +peer → +size → +growth → +maturity; LOO + WF MdAPE per langkah + verdict) dan ablasi odds (8 baris: base → +age/+size/+growth/+chains/+category, baris "Adopted" dan baris "Previous" yang tergantikan; Brier + share-called-right, ten-fold + time-split) tampil di board DAN di Method; tabel range honesty (×3 / P25–75 vs 50% / P10–90 vs 80%; LOO + WF) di Method (+ ringkasannya di kartu KPI); koefisien value (9) + odds (13) dengan bootstrap SE (B=200, seed 20261129) dikirim sebagai DATA dan diverifikasi E4 — yang dirender tabel di Method hanya koefisien value (pendanaan byte, lihat pemotongan).
+5. **Toolbar skenario** — tab verdict (All / Farm 31 / Marginal 68 / Skip 99 pada default), slider drop share, slider horizon, select plan size ($1.000 / $10.000 / 0,1% TVL / 1% TVL); verdict + net $ + net/hour dihitung ulang LIVE di browser dari angka baris tercetak. Definisi tercetak di kaki board: farmer share = plan ÷ (TVL + plan); expected drop = drop share × implied × farmer share; cost = gas diskalakan horizon + charge T-bill 4,0%/thn atas plan; FARM bila net ≥ cost, Marginal bila net > 0. Export CSV dari baris terfilter (tombol JSON dipotong demi byte — deviasi tercatat di bawah).
+6. **Tabel padat** — kolom rank-RANGE (bootstrap P10–P90), pill Watchlist, odds mini-bar, IF-IT-LAUNCHES, IMPLIED VALUE + band P25–P75, chip verdict + sub-baris "net · drop − fees", NET/HOUR.
+7. **Detail** — bar kontribusi term tersegmen (lebar ∝ |log ×faktor| dari faktor TERCETAK baris itu) + track range log-scale yang kini memakai sistem persentil bootstrap yang konsisten (P10/P25/value/P75/P90 dari value_p10…p90; terverifikasi monoton di 198/198 baris — implied_low/high lama bukan persentil bootstrap dan tidak lagi dicampur dalam satu kalimat).
+8. **Method** — paragraf model, kedua tabel ablasi penuh, tabel range honesty, tabel koefisien value, konstanta, eksklusi, farm/break-even, checksum + total.
+
+### Pengungkapan perubahan model (jujur, sesuai brief B)
+- **Model odds BERUBAH: hybrid-1 → hybrid-2.** Ablasi menunjukkan model log-odds aditif (base + age band + category) mengalahkan tabel prevalensi kategori lama di KEDUA split: ten-fold Brier 0,1968 vs 0,2278; walk-forward (time-split) 0,2515 vs 0,2635. Size/growth/chains gugur (membantu satu split, merusak split lain). Tabel odds produksi dibulatkan 4dp dan dikirim di data.js agar halaman + checker menghitung odds yang identik (proof P5b: 198/198).
+- **Model value TIDAK berubah.** Build-up sekuensial tidak membenarkan perubahan yang jujur: kept [peer, growth, maturity], dropped [size]; WF MdAPE 0,8949 (n=29), LOO 0,8958 (n=95) — identik R2–R4.
+- **Akibat ke board.json: md5 BERUBAH** 54a7f43b63026d9779e7c01db13ba44c → **cb49fcfc800cf9cba2bfbea49eb0891d**. Kolom yang berubah: token_odds per baris (dari model odds baru), dan turunannya — implied_value_usd, rank, rank range, why, break-even share, verdict tercetak. #1 baru: Polymarket International ($177.176.682, odds 0,741); Steakhouse turun ke #2. Total implied $1.272.502.249 atas TVL $20.707.499.265; checksum board 1a050819a80c.
+- **Verdict tercetak (aturan break-even R3) berubah 108/76/14 → 94 FARM / 74 THIN / 30 SKIP** — konsekuensi langsung odds baru; accounting.md diregenerasi program dengan angka ini (29.500 B; struktur identik, BUKAN byte-identik dengan R4 karena angkanya memang berubah — diizinkan brief untuk putaran ini).
+- **Skenario default TIDAK mereproduksi 108/76/14** (klaim itu sudah tidak ada yang benar untuk dipertahankan): default dinyatakan terbuka — drop share 10%, plan $10.000, horizon 6 minggu → **31 FARM / 68 Marginal / 99 Skip**; pada share 5% → 8/23/167 (terverifikasi live di halaman).
+- Odds validation baru: Brier 0,2515 vs base 0,2814; log loss 0,6998 vs 0,7564; n_train 451 / n_test 194 / n_undated 113; laju train 57,9% → test 34,0% (drift dinyatakan di Method).
+- Range honesty dinyatakan apa adanya (lemah): LOO within-×3 0,4421, in-P25–75 0,1263, in-P10–P90 0,2316; WF 0,3793 / 0,069 / 0,1724 — interval hanya memvariasikan peer multiple; kalimat itu tercetak di halaman.
+
+### Pendanaan byte (cap keras out/dashboard ≤ 64.000; teks dossier ≤ 65.536)
+Dashboard R5 jauh lebih besar fiturnya, jadi sumber ditulis padat lalu diminifikasi mekanis (bun --minify; sumber terbaca disimpan di `tools/dashboard-src/` untuk audit). Kesetaraan terbukti: dump perilaku headless-Chrome dari build diminifikasi vs build sumber-padat IDENTIK (semua view + interaksi), plus `node --check`.
+| File | R4 | R5 final | Catatan |
+|---|---:|---:|---|
+| app.js | 23.321 | 23.033 | sumber padat 27.698 → minify bun; string klaim tidak diubah |
+| app.css | 7.613 | 7.948 | aturan panel digabung satu rule bersama; glow body disisakan satu |
+| index.html | 3.273 | 3.488 | toolbar skenario + opsi "all" statis pada select filter |
+| accounting.md | 29.517 | 29.500 | regenerasi program (angka berubah, struktur sama) |
+| **Total** | 63.724 | **63.969** | ≤ 64.000, margin 31 B |
+Pemotongan demi pendanaan (dilaporkan, bukan disembunyikan): (a) panel range-honesty di board dipotong — tetap ada di kartu KPI #2 + tabel Method; (b) tabel koefisien odds tidak dirender (data tetap dikirim + diverifikasi E4; koefisien value dirender); (c) tombol export JSON dipotong, CSV dipertahankan; (d) opsi plan "printed plan" dipotong dari select (verdict tercetak tetap tampil per baris di detail); (e) footer halaman dipotong (pernyataan sumber/no-network tetap ada di strip integritas); (f) diagram formula & chart batang Method dari brief presentasi awal digantikan tabel ablasi yang lebih padat bukti. Tidak ada angka atau redaksi klaim yang diubah demi byte.
+
+### Screenshot (tools/shot.mjs, 1440×900, semuanya DILIHAT ukuran penuh)
+- `1-board.png` 291.419 B (md5 1e816496…): masthead + strip integritas + 6 KPI + formula + bar/chips akuntansi + panel ablasi ganda + toolbar skenario + filter — stack lengkap dalam frame.
+- `2-detail.png` 287.125 B (fb20d96e…): Polymarket International — 6 langkah term + bar kontribusi + track range konsisten + 6 langkah farm + total + verdict tercetak & skenario.
+- `3-filtered.png` 273.044 B (2517ebe8…): **view Method** — dipilih karena lebih padat daripada kandidat filtered-board (frame filtered hampir identik dengan shot 1; Method menambah strip proofs + pernyataan model + tabel penuh). Nama file dipertahankan sesuai set kit.
+- Dossier menyusut: screenshot lebih ramping dari R4 (273–291 KB vs 343–388 KB) → margin dossier naik besar (lihat gerbang 7) dan tie-break dossier-lebih-kecil membaik.
+
+### Gerbang (semua dari run aktual sesi ini)
+| # | Check | Hasil |
+|---|----------|-------|
+| 1 | Determinisme | 2 run main.ts final: `diff -r` seluruh out/ IDENTIK |
+| 2 | verify-proofs DIPERLUAS | **ALL CHECKS PASS (19/19)** — P1–P6 + proof text + checksum board (1a050819a80c) + total board + watchlist flags + P2b split has-token (128/288) + P5b odds dari tabel terkirim + E1 ablasi value + E2 ablasi odds + E3 range honesty + E4 koefisien (9 value + 13 odds, estimasi & SE) + E5 odds validation — semua dihitung ulang independen dari snapshot |
+| 3 | board.json | md5 **cb49fcfc800cf9cba2bfbea49eb0891d** (berubah dari R4 — HANYA karena model odds, diungkapkan di atas) |
+| 4 | Validasi value tidak berubah | kept [peer, growth, maturity], dropped [size]; WF 0,8949 / LOO 0,8958 (stdout run) |
+| 5 | Baris wajib | "OK 198/198 rows re-derived on this page" tampil di strip integritas (terverifikasi di dump perilaku + screenshot) |
+| 6 | Perilaku | CDP headless: tab board/live/method, filter kategori (Dexs = 21 baris) + chain, sort (termasuk Net/hour skenario), search (1 baris), klik baris → detail, back, tab verdict (31 baris FARM), slider share 10%→5% mengubah hitungan tab (31/68/99 → 8/23/167), KPI farm-worth ikut bergerak; dump minified ≡ dump sumber-padat |
+| 7 | Cap byte | out/dashboard **63.969 B ≤ 64.000** (margin 31 B); teks dossier **64.312 B ≤ 65.536** (margin 1.224 B, tanpa garis cut); dossier total **1.201.916 B** (md5 f92258f6…) ≤ 1.572.864 — margin 370.948 B (R4: 48.185 B) |
+| 8 | data.js | md5 2cec3e431e7f1bf90fb85d5a80b9b211; accounting.md md5 62459c4c38fa7c2d1af4e92ed968bcc2 |
+
+### File yang berubah (R5)
+- `lib/model.ts`: model odds aditif + ablasi value/odds + range honesty + koefisien bootstrap + akuntansi split + checksum/total board + field baris baru (watchlist, value_p25/p75); MODEL_VERSION hybrid-2.
+- `dashboard/{app.js,app.css,index.html}`: versi minified yang dikirim; sumber padat terbaca di `tools/dashboard-src/`.
+- `tools/verify-proofs.mjs`: diperluas (P2b, P5b, checksum, total, watchlist, E1–E5). `tools/dashboard-src/`: sumber dashboard terbaca (provenance minifikasi).
+- `screenshots/*.png` + `out/`: regenerasi penuh. `TEST_LOG.md`: §16 ini.
+- TIDAK berubah: main.ts (checksum dihitung di dalam buildRadar dari string board yang sama), snapshot, README, LICENSE, .makefun/.
