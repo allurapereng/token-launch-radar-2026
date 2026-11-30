@@ -61,7 +61,8 @@ function lc() {
 }
 $('asof').textContent = 'snapshot ' + R.as_of + ' · floor ' + money(R.floor_usd);
 var acn = R.accounting, ov = R.odds_validation;
-$('ig').innerHTML = '<span><b>OK</b> watchlist ' + R.watchlist_size + '/' + R.watchlist_size + '</span>' + '<span><b>OK</b> ' + R.board_size + ' rows</span>' + '<span><b>OK</b> ' + R.accounted.total + ' accounted: ' + acn.ranked + ' ranked, ' + acn.has_token + ' with a token, ' + acn.set_aside.total + ' set aside</span>' + '<span><b>OK</b> odds held-out Brier ' + ov.brier.toFixed(4) + ' vs base rate ' + ov.baseline_brier.toFixed(4) + '</span>' + '<span>source: ' + esc(R.source) + '</span>' + '<span><b>OK</b> deterministic: two runs, byte-identical outputs</span>' + '<span><b>OK</b> no network</span>' + (rc === R.rows.length ? '<span><b>OK</b> ' + rc + '/' + R.rows.length + ' rows re-derived on this page, to the nearest dollar</span>' : '<span><b class="fail">CHECK</b> ' + rc + '/' + R.rows.length + ' rows re-derived on this page</span>');
+function ok(t) { return '<span><b>OK</b> ' + t + '</span>'; }
+$('ig').innerHTML = ok('watchlist ' + R.watchlist_size + '/' + R.watchlist_size) + ok(R.board_size + ' rows') + ok(R.accounted.total + ' accounted: ' + acn.ranked + ' ranked, ' + acn.has_token + ' with a token, ' + acn.set_aside.total + ' set aside') + ok('odds held-out Brier ' + ov.brier.toFixed(4) + ' vs base rate ' + ov.baseline_brier.toFixed(4)) + '<span>source: ' + esc(R.source) + '</span>' + ok('deterministic: two runs, byte-identical outputs') + ok('no network') + (rc === R.rows.length ? ok(rc + '/' + R.rows.length + ' rows re-derived on this page, to the nearest dollar') : '<span><b class="fail">CHECK</b> ' + rc + '/' + R.rows.length + ' rows re-derived on this page</span>');
 var checks = lc();
 $('proofs').innerHTML = R.proofs.map(function (p, i) { return '<span><b' + (checks[i] ? '' : ' class="fail"') + '>' + (checks[i] ? 'OK' : 'FAIL') + '</b> ' + esc(p) + '</span>'; }).join('');
 var v = R.validation;
@@ -105,8 +106,9 @@ R.rows.forEach(function (r) {
 });
 cats.sort(); chains.sort();
 var catSel = $('fc'), chainSel = $('fh');
-cats.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; catSel.appendChild(o); });
-chains.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; chainSel.appendChild(o); });
+function fill(sel, arr) { arr.forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o); }); }
+fill(catSel, cats);
+fill(chainSel, chains);
 function parseHash() {
 	var h = location.hash.replace(/^#/, '') || 'board', q = {}, qi = h.indexOf('?');
 	if (qi >= 0) { h.slice(qi + 1).split('&').forEach(function (kv) { var p = kv.split('='); q[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); }); h = h.slice(0, qi); }
@@ -177,10 +179,7 @@ function route() {
 	var p = parseHash();
 	var tb = p.view === 'live' ? 'tl' : p.view === 'method' ? 'tm' : 'tb';
 	['tb', 'tl', 'tm'].forEach(function (id) { $(id).classList.toggle('on', id === tb); });
-	$('wb').classList.toggle('hidden', p.view !== 'board');
-	$('wd').classList.toggle('hidden', p.view !== 'detail');
-	$('wl').classList.toggle('hidden', p.view !== 'live');
-	$('wm').classList.toggle('hidden', p.view !== 'method');
+	[['wb', 'board'], ['wd', 'detail'], ['wl', 'live'], ['wm', 'method']].forEach(function (x) { $(x[0]).classList.toggle('hidden', p.view !== x[1]); });
 	if (p.view === 'detail') renderDetail(p.slug);
 	else if (p.view === 'live') renderLive();
 	else if (p.view === 'method') renderMethod();

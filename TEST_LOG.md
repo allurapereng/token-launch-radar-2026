@@ -499,3 +499,43 @@ Excerpt dari field `text` dossier masing-masing ronde (provenansi: dossier R5 da
 - `tools/dashboard-src/{app.js,app.css,index.html}` + salinan minified `dashboard/{app.js,app.css,index.html}` (ledger pendanaan di atas + tabel odds).
 - `tools/verify-proofs.mjs` (+E7). `screenshots/*.png` (re-encode lossless, pixel sama). `out/` regenerasi. `TEST_LOG.md` §18 ini, `R7_NOTES.md` baru.
 - TIDAK berubah: main.ts, lib/model.ts, vendor/, board.json (byte), data.js (byte), accounting.md (byte, regenerasi identik 29.428 B), README, LICENSE, .makefun/.
+
+## 19. R8 — blok ringkasan "How this board is built" terkirim (2026-11-30, TANPA push/submit — untuk review parent)
+
+Di atas R7 (912b055; pengecualian Gate G2 tercatat di BASELINE.md workspace: R7 memuat seluruh isi R5 + kalibrasi + tabel odds dan menang duel blind 2–0 atas R5). Satu sumbu (§J): blok ringkasan yang di R7 gagal muat (butuh ~450 B, margin saat itu 80 B). Model/data/angka BEKU — board.json byte-identik R7 (md5 585278c977f53d7bf54272f0c7d55ca3), data.js byte-identik, checksum 963db3f6637a, total $1.272.502.249, per-baris implied/rank/odds/verdict/rentang 198/198 identik.
+
+### Bloknya
+- Di board view (index.html), tepat setelah paragraf footer board dan sebelum panel bukti, gaya panel bawaan halaman (class "ep how", h3 memakai rule .ep h3 yang ada; tanpa rule CSS baru selain reset margin inline di paragraf).
+- Isi (semua angka sudah tercetak di tempat lain di board — kartu KPI, strip validasi, strip integritas, bar akuntansi, footer board): formula implied value = TVL × fitted multiple × token odds (multiple memuat peer/growth/maturity; size diuji lalu dibuang); dua tes held-out — walk-forward MdAPE 89,5% (n=29) dan leave-one-out 89,6% (n=95); odds Brier 0,2515 vs base rate 0,2814 time-split; akuntansi 758 (198 ranked, 416 bertoken, 144 set aside); cara membaca baris (implied value, band kalibrasi P25–P75, chip verdict = rencana farm dalam net $ dan $/jam).
+- Biaya +650 B (index.html 3.460 → 4.110; index.html terkirim tanpa minify). Frame 1 TIDAK berubah: blok berada di bawah seluruh tabel 198 baris, jauh di bawah fold 900px (bukti pixel di bawah) — screenshot terkirim tetap milik R7, tak disentuh.
+
+### Pendanaan byte (cap keras out/dashboard ≤ 64.000; penambahan +650 B; pemotongan −811 B; net 63.920 → 63.759, margin 80 → 241 B)
+Pipeline minify terverifikasi byte-exact (bun --minify mereproduksi file terkirim R7 persis). app.js diukur bertahap — ketiga perubahan merekonstruksi source final persis:
+| Transformasi | Δ minified | Bukti netral |
+|---|---:|---|
+| Helper `ok()`: tujuh pembungkus '<span><b>OK</b> …</span>' di strip integritas menjadi satu fungsi; cabang FAIL tak disentuh | −84 | dump perilaku identik |
+| Helper `fill()`: loop <option> kategori & chain (identik kecuali select/array tujuan) menjadi satu helper, urutan sama | −73 | dump perilaku identik |
+| Loop toggle di route(): empat toggle section (wb/wd/wl/wm, urutan sama) menjadi satu loop pasangan id/view | −75 | dump perilaku identik |
+| Regrouping CSS (teknik R7 diperluas): `color:var(--muted)` 21 deklarasi → 1 rule grup (22 selector, berlabuh di posisi rule .muted); `font-family:var(--mono)` 19 → 2 (satu grup; .formula tetap sendiri); `white-space:nowrap` 8 → 1; `text-transform:uppercase` 5 → 1; grup diletakkan di posisi anggota paling awal | −579 | multiset pasangan (properti, nilai) berbeda IDENTIK lama vs baru (178 = 178; tak ada pasangan ditambah/dihapus — hanya repetisi yang turun) + bukti pixel |
+| **Net dashboard** | **−161** | total 63.920 → **63.759 B ≤ 64.000 (margin 241 B)** |
+
+### Gerbang (run aktual sesi ini, build final)
+| # | Check | Hasil |
+|---|----------|-------|
+| 1 | Determinisme | 2 run main.ts (out vs /tmp/r8out2): `diff -r` IDENTIK |
+| 2 | board.json | md5 **585278c977f53d7bf54272f0c7d55ca3** — byte-identik R7; data.js byte-identik; accounting.md regenerasi identik 29.428 B; checksum 963db3f6637a; total implied $1.272.502.249 |
+| 3 | verify-proofs DIPERLUAS | **ALL CHECKS PASS (24/24)** — semua check R7 + **E8 baru** (index.html terkirim + teks dossier wajib memuat heading blok) |
+| 4 | Cap byte | out/dashboard **63.759 B ≤ 64.000** (margin 241 B); teks dossier **64.102 B ≤ 65.536** (margin 1.434 B); dossier **1.358.944 B** (md5 88e04e9b…) ≤ 1.572.864 |
+| 5 | Perilaku CDP (dump sweep penuh, build lama vs baru) | IDENTIK kecuali satu baris — teks blok ringkasan (absen di R7, hadir di R8). Build final: tab verdict default 10% = **31/68/99**; slider 5% → **8/23/167**; filter kategori Dexs = **21 dari 198**; strip integritas "OK 198/198" |
+| 6 | Screenshot | capture baru vs render terkirim R7: detail & Method pixel-IDENTIK (0 px beda); frame 1 board identik kecuali 24 px, semuanya di jalur scrollbar (x 1428–1436, y 85–89 — thumb bergeser karena halaman memanjang oleh blok di bawah fold). Konten frame 1 tak berubah → `screenshots/` tetap milik R7 tak disentuh (343.891 / 300.348 / 325.283 B, di dalam pita 300–350 KB) |
+
+### Duel adu.py (glm-5.3-flash, blind, order ditukar; aturan jendela R7 + SECTION 7 SUMMARY berpusat di 'How this board is built' pertama — absen di R5/R7, properti sejati, ditandai)
+Provenansi: dossier R7 md5 a8dbc4a2… (cocok §18); dossier R5 diregenerasi dari git b8b4d35, md5 f92258f6… (cocok §16). Excerpt: R8 17.419 · R7 15.651 · R5 13.183 char. Arsip: research/adu-r8/ (r8excerpt.py, ex-r5/r7/r8.txt, verdict + report kedua duel).
+- **R8 vs R7: R8 MENANG 2–0** — kedua run menyebut panel ringkasan sebagai pembeda; run 2: "B delivers the same verifiable substance plus an accurate, checkable on-page explanation — better completeness and clarity at no demonstrable cost."
+- **R8 vs R5: R8 MENANG 2–0** — diputuskan oleh seksi kalibrasi (warisan R6/R7) + blok ringkasan ("its board carries a 'How this board is built' summary stating the formula and headline scores").
+
+### File berubah vs R7
+- `tools/dashboard-src/{app.js,app.css,index.html}` + salinan minified `dashboard/{app.js,app.css,index.html}` (ledger pendanaan di atas + blok ringkasan).
+- `tools/verify-proofs.mjs` (+E8). `out/` regenerasi. `TEST_LOG.md` §19 ini, `R8_NOTES.md` baru.
+- TIDAK berubah: main.ts, lib/, vendor/, board.json (byte), data.js (byte), accounting.md (byte, regenerasi identik), screenshots/ (byte), README, LICENSE, .makefun/.
+- Status: TIDAK di-commit, TIDAK di-push, TIDAK di-bundle, TIDAK di-submit — working tree ditinggal untuk review parent. Submit tetap terhalang cap reputasi situs (BASELINE.md).

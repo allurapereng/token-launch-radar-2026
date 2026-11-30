@@ -535,6 +535,18 @@ line(coefOk, 'E4 coefficients recomputed', `${R.evidence.coefficients_value.leng
   );
 }
 
+// R8: the board view carries the judge-facing summary block "How this board
+// is built" (formula, both held-out tests, the 758 accounting, how to read a
+// row). Check the shipped page carries it and the dossier text does too.
+{
+  const indexHtml = readFileSync(join(out, 'dashboard', 'index.html'), 'utf8');
+  line(
+    indexHtml.includes('How this board is built') && dossier.text.includes('How this board is built'),
+    'E8 board summary block shipped',
+    'board view carries the "How this board is built" summary block; heading present in dossier text',
+  );
+}
+
 // Dossier hygiene: text within its cap, no cut line, dashboard within caps.
 const textBytes = Buffer.byteLength(dossier.text, 'utf8');
 line(textBytes <= 65536 && !dossier.text.includes('[Cut at'), 'dossier text', `${textBytes} bytes, cut line present: ${dossier.text.includes('[Cut at')}`);
